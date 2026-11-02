@@ -1,0 +1,57 @@
+// Copyright 2026 Google LLC.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+namespace subako_nlp;
+
+// Non-quantized weights.
+table FeatureWeightsFloats {
+  weights:[float];
+}
+
+// Quantized 8-bit weights.
+table FeatureWeightsQuantizedFixed8 {
+  codebook:[float];  // 256 elements
+  weight_indices:[uint8];  // index in the codebook
+}
+
+// Quantized 16-bit weights.
+table FeatureWeightsQuantizedFixed16 {
+  codebook:[float];  // 65536 elements
+  weight_indices:[uint16];  // index in the codebook
+}
+
+union FeatureWeightsData {
+  FeatureWeightsFloats,
+  FeatureWeightsQuantizedFixed8,
+  FeatureWeightsQuantizedFixed16,
+}
+
+enum FeatureIndexerHashFunction:ubyte {
+  FARMHASH32 = 0,
+  XXHASH32 = 1,
+  XXHASH3_32 = 2,
+}
+
+// Stores feature keys (fingerprints) and their weights.
+table FeatureIndexerData {
+  // Keys are 32-bit fingerprints.
+  // They are stored as an Elias-Fano encoded array.
+  keys:[ubyte] (force_align: 8);
+
+  // Weights are floats. They are either stored directly or
+  // quantized to 2^16 or 2^8 float values.
+  weights:FeatureWeightsData;
+
+  hash_fn:FeatureIndexerHashFunction;
+}

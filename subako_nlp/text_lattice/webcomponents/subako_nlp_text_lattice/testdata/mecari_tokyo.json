@@ -1,0 +1,148 @@
+{
+  "lattice": {
+    "text": "東京都に住む",
+    "fullyConnected": true
+  },
+  "nodes": [
+    {
+      "begin": 0,
+      "end": 1,
+      "label": "とん\n-3.77"
+    },
+    {
+      "begin": 0,
+      "end": 1,
+      "label": "とー\n-3.76"
+    },
+    {
+      "begin": 0,
+      "end": 1,
+      "label": "あきら\n-3.94"
+    },
+    {
+      "begin": 0,
+      "end": 1,
+      "label": "あずま\n-3.76"
+    },
+    {
+      "begin": 0,
+      "end": 1,
+      "label": "ひがし\n-3.76"
+    },
+    {
+      "begin": 0,
+      "end": 1,
+      "label": "ひがしの\n-3.86"
+    },
+    {
+      "begin": 0,
+      "end": 2,
+      "label": "とーきょー\n-5.69",
+      "cssClasses": [
+        "selected"
+      ]
+    },
+    {
+      "begin": 1,
+      "end": 2,
+      "label": "けー\n-3.58"
+    },
+    {
+      "begin": 1,
+      "end": 2,
+      "label": "きょー\n-3.54"
+    },
+    {
+      "begin": 1,
+      "end": 2,
+      "label": "たかし\n-4.49"
+    },
+    {
+      "begin": 1,
+      "end": 2,
+      "label": "みやこ\n-4.29"
+    },
+    {
+      "begin": 1,
+      "end": 3,
+      "label": "みやこ\n-7.03"
+    },
+    {
+      "begin": 1,
+      "end": 3,
+      "label": "きょーと\n-6.09"
+    },
+    {
+      "begin": 2,
+      "end": 3,
+      "label": "と\n-2.80",
+      "cssClasses": [
+        "selected"
+      ]
+    },
+    {
+      "begin": 2,
+      "end": 3,
+      "label": "みやこ\n-3.37"
+    },
+    {
+      "begin": 3,
+      "end": 4,
+      "label": "に\n0.00",
+      "cssClasses": [
+        "selected"
+      ]
+    },
+    {
+      "begin": 4,
+      "end": 5,
+      "label": "すみ\n-3.95"
+    },
+    {
+      "begin": 4,
+      "end": 5,
+      "label": "ずみ\n-4.37"
+    },
+    {
+      "begin": 4,
+      "end": 5,
+      "label": "じゅー\n-3.94"
+    },
+    {
+      "begin": 4,
+      "end": 6,
+      "label": "すむ\n-6.65",
+      "cssClasses": [
+        "selected"
+      ]
+    },
+    {
+      "begin": 5,
+      "end": 6,
+      "label": "む\n-4.34"
+    }
+  ],
+  "edges": [
+    {
+      "from": 6,
+      "to": 13,
+      "cssClasses": [
+        "selected"
+      ]
+    },
+    {
+      "from": 13,
+      "to": 15,
+      "cssClasses": [
+        "selected"
+      ]
+    },
+    {
+      "from": 15,
+      "to": 19,
+      "cssClasses": [
+        "selected"
+      ]
+    }
+  ]
+}
