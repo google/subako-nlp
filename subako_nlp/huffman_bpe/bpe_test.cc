@@ -71,7 +71,6 @@ TEST(BpeTest, RandomTest) {
     return s;
   };
 
-  std::string encoded, decoded;
   for (int trial = 0; trial < 10; ++trial) {
     const int size = absl::Uniform(gen, 100, 1024);
     std::vector<std::string> input(size + 1);
