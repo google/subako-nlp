@@ -43,11 +43,18 @@ class SmallStringVectorUint8ElementDecoder {
   //
   // If `offset` is given, adds the `offset` to the index before lookup.
   absl::string_view Decode(absl::string_view& data, int offset = 0) const {
-    const auto index = static_cast<std::uint8_t>(data[0]) + offset;
-    data.remove_prefix(1);
-    return GetSymbol(index);
+    return GetSymbol(GetIndex(data) + offset);
   }
 
+  // Reads the single byte index at the front of `data` and removes it from
+  // `data`.
+  std::uint8_t GetIndex(absl::string_view& data) const {
+    const auto index = static_cast<std::uint8_t>(data[0]);
+    data.remove_prefix(1);
+    return index;
+  }
+
+  // Returns the string at the given index.
   absl::string_view GetSymbol(std::uint8_t index) const {
     const std::uint16_t offset = (*offsets_)[index];
     const std::uint16_t next_offset = (*offsets_)[index + 1];
@@ -81,9 +88,15 @@ class SmallStringVectorVarint32ElementDecoder {
   //
   // If `offset` is given, adds the `offset` to the index before lookup.
   absl::string_view Decode(absl::string_view& data, int offset = 0) const {
-    return GetSymbol(Varint32Decoder{}.Decode(data) + offset);
+    return GetSymbol(GetIndex(data) + offset);
   }
 
+  // Reads the varint index at the front of `data` and removes it from `data`.
+  std::uint32_t GetIndex(absl::string_view& data) const {
+    return Varint32Decoder{}.Decode(data);
+  }
+
+  // Returns the string at the given index.
   absl::string_view GetSymbol(std::uint32_t index) const {
     const std::uint16_t offset = (*offsets_)[index];
     const std::uint16_t next_offset = (*offsets_)[index + 1];
