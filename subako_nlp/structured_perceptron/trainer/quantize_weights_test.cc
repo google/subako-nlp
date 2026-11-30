@@ -108,5 +108,41 @@ TEST(QuantizerTest, FewerUniqueWeightsTest) {
   }
 }
 
+TEST(QuantizerTest, RevivesDeadClustersOnSkewedDistribution) {
+  // Dense mass near zero plus distant outliers and multi-modal clusters,
+  // where Lloyd iterations can otherwise leave centroids empty.
+  std::vector<float> weights;
+  std::mt19937 gen(42);
+  std::normal_distribution<float> dense{0.0f, 0.01f};
+  std::normal_distribution<float> wide{5.0f, 2.0f};
+  for (int i = 0; i < 10000; ++i) weights.push_back(dense(gen));
+  for (int i = 0; i < 1000; ++i) weights.push_back(wide(gen));
+  weights.push_back(-50.0f);
+  weights.push_back(50.0f);
+
+  std::vector<std::uint32_t> index;
+  std::vector<float> cb;
+  ABSL_ASSERT_OK(Quantize(weights, QuantizationType::FIXED8, &index, &cb));
+  ASSERT_EQ(cb.size(), 256);
+  ASSERT_EQ(index.size(), weights.size());
+
+  std::vector<int> counts(cb.size(), 0);
+  double mse = 0.0;
+  for (int i = 0; i < weights.size(); ++i) {
+    ASSERT_LT(index[i], cb.size());
+    ++counts[index[i]];
+    const double diff = static_cast<double>(weights[i]) - cb[index[i]];
+    mse += diff * diff;
+  }
+  mse /= weights.size();
+
+  int dead_count = 0;
+  for (const int count : counts) {
+    if (count == 0) ++dead_count;
+  }
+  EXPECT_EQ(dead_count, 0);
+  EXPECT_LT(mse, 1e-4);
+}
+
 }  // namespace
 }  // namespace subako_nlp::quantization

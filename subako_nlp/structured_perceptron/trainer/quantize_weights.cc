@@ -15,6 +15,7 @@
 #include "subako_nlp/structured_perceptron/trainer/quantize_weights.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <random>
@@ -147,13 +148,153 @@ absl::Status Quantize(absl::Span<const float> weights, QuantizationType type,
                 << " max_loss=" << max_loss;
 
       std::vector<float> new_cb = cb;
+      std::vector<double> cluster_means(cluster.size(), 0.0);
+      std::vector<int> dead_clusters;
       for (int i = 0; i < cluster.size(); ++i) {
         const auto& v = cluster[i];
-        if (cluster[i].empty()) continue;
-        float sum = 0.0;
+        if (v.empty()) {
+          dead_clusters.push_back(i);
+          continue;
+        }
+        double sum = 0.0;
         for (const int n : v) sum += weights[n];
-        new_cb[i] = sum / v.size();
+        cluster_means[i] = sum / v.size();
+        new_cb[i] = static_cast<float>(cluster_means[i]);
       }
+
+      // Revive empty or low-value clusters by splitting high-SSE donors,
+      // leaving the final iteration as a pure Lloyd refinement step.
+      if (iter + 1 < kMaxIteration) {
+        struct Donor {
+          double split_gain;
+          int idx;
+          float left_mean;
+          float right_mean;
+        };
+        std::vector<Donor> donors;
+        for (int i = 0; i < cluster.size(); ++i) {
+          const auto& v = cluster[i];
+          if (v.size() < 2) continue;
+          const double mean = cluster_means[i];
+          double left_sum = 0.0;
+          double right_sum = 0.0;
+          int left_count = 0;
+          int right_count = 0;
+          for (const int n : v) {
+            if (static_cast<double>(weights[n]) < mean) {
+              left_sum += weights[n];
+              ++left_count;
+            } else {
+              right_sum += weights[n];
+              ++right_count;
+            }
+          }
+          if (left_count > 0 && right_count > 0) {
+            const double left_mean_d = left_sum / left_count;
+            const double right_mean_d = right_sum / right_count;
+            const float left_mean = static_cast<float>(left_mean_d);
+            const float right_mean = static_cast<float>(right_mean_d);
+            if (left_mean < right_mean) {
+              const double diff = right_mean_d - left_mean_d;
+              const double split_gain =
+                  (static_cast<double>(left_count) * right_count /
+                   (left_count + right_count)) *
+                  diff * diff;
+              if (split_gain > 0.0) {
+                donors.push_back({split_gain, i, left_mean, right_mean});
+              }
+            }
+          }
+        }
+        std::sort(donors.begin(), donors.end(),
+                  [](const Donor& a, const Donor& b) {
+                    if (a.split_gain != b.split_gain) {
+                      return a.split_gain > b.split_gain;
+                    }
+                    return a.idx < b.idx;
+                  });
+
+        std::vector<bool> used(cluster.size(), false);
+        std::size_t donor_idx = 0;
+        int revived = 0;
+
+        // First, revive strictly empty clusters at zero merge cost.
+        for (const int dead : dead_clusters) {
+          if (donor_idx >= donors.size()) break;
+          const Donor& d = donors[donor_idx++];
+          new_cb[d.idx] = d.left_mean;
+          new_cb[dead] = d.right_mean;
+          used[d.idx] = true;
+          used[dead] = true;
+          ++revived;
+        }
+
+        // Next, reclaim underused centroids by merging adjacent pairs whenever
+        // splitting a high-SSE donor reduces total SSE more than the merge
+        // increases it.
+        if (donor_idx < donors.size()) {
+          struct MergeCandidate {
+            double merge_cost;
+            int left_idx;
+            int right_idx;
+          };
+          std::vector<MergeCandidate> merges;
+          int prev_non_empty = -1;
+          for (int i = 0; i < cluster.size(); ++i) {
+            if (cluster[i].empty()) continue;
+            if (prev_non_empty >= 0 && !used[prev_non_empty] && !used[i]) {
+              const double n_left =
+                  static_cast<double>(cluster[prev_non_empty].size());
+              const double n_right = static_cast<double>(cluster[i].size());
+              const double diff =
+                  cluster_means[i] - cluster_means[prev_non_empty];
+              const double merge_cost =
+                  (n_left * n_right / (n_left + n_right)) * diff * diff;
+              merges.push_back({merge_cost, prev_non_empty, i});
+            }
+            prev_non_empty = i;
+          }
+          std::sort(merges.begin(), merges.end(),
+                    [](const MergeCandidate& a, const MergeCandidate& b) {
+                      if (a.merge_cost != b.merge_cost) {
+                        return a.merge_cost < b.merge_cost;
+                      }
+                      return a.left_idx < b.left_idx;
+                    });
+
+          for (const MergeCandidate& m : merges) {
+            if (used[m.left_idx] || used[m.right_idx]) continue;
+            while (donor_idx < donors.size() && used[donors[donor_idx].idx]) {
+              ++donor_idx;
+            }
+            if (donor_idx >= donors.size()) break;
+            const Donor& d = donors[donor_idx];
+            if (d.idx == m.left_idx || d.idx == m.right_idx) continue;
+            if (d.split_gain <= m.merge_cost) break;
+
+            const double n_left =
+                static_cast<double>(cluster[m.left_idx].size());
+            const double n_right =
+                static_cast<double>(cluster[m.right_idx].size());
+            const double merged_mean = (n_left * cluster_means[m.left_idx] +
+                                        n_right * cluster_means[m.right_idx]) /
+                                       (n_left + n_right);
+            new_cb[m.left_idx] = static_cast<float>(merged_mean);
+            new_cb[m.right_idx] = d.right_mean;
+            new_cb[d.idx] = d.left_mean;
+            used[m.left_idx] = true;
+            used[m.right_idx] = true;
+            used[d.idx] = true;
+            ++donor_idx;
+            ++revived;
+          }
+        }
+
+        if (revived > 0) {
+          LOG(INFO) << "Revived " << revived << " clusters.";
+        }
+      }
+
       std::sort(new_cb.begin(), new_cb.end());
       cb = std::move(new_cb);
     }
