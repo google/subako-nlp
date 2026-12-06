@@ -31,9 +31,7 @@ using ::testing::Not;
 
 TEST(Table, Empty1) { EXPECT_THAT(AsTable({}), IsOkAndHolds(IsEmpty())); }
 
-TEST(Table, Empty2) {
-  EXPECT_THAT(AsTable({{}}), IsOkAndHolds(IsEmpty()));
-}
+TEST(Table, Empty2) { EXPECT_THAT(AsTable({{}}), IsOkAndHolds(IsEmpty())); }
 
 TEST(Table, SingleCell) {
   EXPECT_THAT(AsTable({{"Hello!"}}), IsOkAndHolds("Hello!"));
