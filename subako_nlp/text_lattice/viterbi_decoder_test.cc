@@ -871,5 +871,94 @@ TEST(TextLatticeViterbiDecoderTest,
   EXPECT_EQ(node_0_1_transitions, 1);
 }
 
+TEST(TextLatticeViterbiDecoderTest,
+     AStarFastFailsWhenEosUnreachableViaAllowedNodes) {
+  // Build an exponential suffix lattice whose prefix is blocked by disallowed
+  // nodes: structurally BOS -> EOS is connected, but no allowed path exists.
+  constexpr int kTextLength = 60;
+  TestLattice lattice;
+  ABSL_ASSERT_OK(lattice.SetText(std::string(kTextLength, 'a')));
+  lattice.set_annotation_mismatch_allowed(false);
+  for (int i = 0; i < kTextLength; ++i) {
+    auto* n1 = lattice.Insert(i, i + 1, "a", 1.0);
+    if (i == 0) n1->annotation_mismatch = true;
+    if (i + 2 <= kTextLength) {
+      auto* n2 = lattice.Insert(i, i + 2, "aa", 1.0);
+      if (i == 0) n2->annotation_mismatch = true;
+    }
+  }
+
+  int transition_calls = 0;
+  auto transition =
+      [&transition_calls](
+          const TestNode* lnode,
+          const auto& path_to_end) -> std::optional<TestConstraintState> {
+    ++transition_calls;
+    return (*path_to_end.begin()).state;
+  };
+  auto is_satisfied = [](TestConstraintState state) { return true; };
+
+  EXPECT_THAT(
+      TextLatticeViterbiDecoder<TestLattice>::DecodeWithConstrainedSearch(
+          lattice, RightNodeScore, TestConstraintState(0), transition,
+          is_satisfied),
+      IsEmpty());
+  EXPECT_EQ(transition_calls, 0);
+
+  TextLatticeViterbiDecoder<TestLattice> decoder(RightNodeScore);
+  EXPECT_THAT(decoder.NBest(lattice, 5), IsEmpty());
+
+  int constraint_calls = 0;
+  EXPECT_THAT(TextLatticeViterbiDecoder<TestLattice>::DecodeWithPathConstraint(
+                  lattice, RightNodeScore,
+                  [&constraint_calls](absl::Span<const TestNode* const>) {
+                    ++constraint_calls;
+                    return true;
+                  },
+                  /*max_tries=*/10),
+              IsEmpty());
+  EXPECT_EQ(constraint_calls, 0);
+}
+
+TEST(TextLatticeViterbiDecoderTest, AStarSkipsNodesUnreachableViaAllowedNodes) {
+  TestLattice lattice;
+  ABSL_ASSERT_OK(lattice.SetText("ABCD"));
+  lattice.set_annotation_mismatch_allowed(false);
+
+  // [0, 2) is disallowed, making [2, 3) structurally reachable from BOS but
+  // unreachable via allowed nodes.
+  auto* disallowed_0_2 = lattice.Insert(0, 2, "AB", 100.0);
+  disallowed_0_2->annotation_mismatch = true;
+  auto* dead_2_3 = lattice.Insert(2, 3, "C", 100.0);
+  auto* allowed_0_3 = lattice.Insert(0, 3, "ABC", 1.0);
+  auto* allowed_3_4 = lattice.Insert(3, 4, "D", 1.0);
+
+  bool saw_dead_node = false;
+  auto transition =
+      [&](const TestNode* lnode,
+          const auto& path_to_end) -> std::optional<TestConstraintState> {
+    if (lnode == dead_2_3) saw_dead_node = true;
+    return (*path_to_end.begin()).state;
+  };
+  auto is_satisfied = [](TestConstraintState state) { return true; };
+
+  EXPECT_THAT(
+      TextLatticeViterbiDecoder<TestLattice>::DecodeWithConstrainedSearch(
+          lattice, RightNodeScore, TestConstraintState(0), transition,
+          is_satisfied),
+      ElementsAre(allowed_0_3, allowed_3_4));
+  EXPECT_FALSE(saw_dead_node);
+
+  TextLatticeViterbiDecoder<TestLattice> decoder(RightNodeScore);
+  EXPECT_THAT(decoder.NBest(lattice, 5),
+              ElementsAre(ElementsAre(allowed_0_3, allowed_3_4)));
+
+  EXPECT_THAT(TextLatticeViterbiDecoder<TestLattice>::DecodeWithPathConstraint(
+                  lattice, RightNodeScore,
+                  [](absl::Span<const TestNode* const>) { return true; },
+                  /*max_tries=*/10),
+              ElementsAre(allowed_0_3, allowed_3_4));
+}
+
 }  // namespace
 }  // namespace subako_nlp

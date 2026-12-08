@@ -218,6 +218,7 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
       FindBestPredecessor(lattice, &rnode, scorer);
     }
     FindBestPredecessor(lattice, lattice.eos_node(), scorer);
+    if (lattice.eos_node()->prev == nullptr) return {};
 
     using Hypothesis = Hypothesis<NoState>;
     using HypothesisPool = HypothesisPool<NoState>;
@@ -256,7 +257,8 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
       // Expands new node ending at node->pos
       for (NodeT* lnode : lattice.end_nodes(node->begin())) {
         if (!lattice.IsNodeAllowed(lnode) || !lattice.has_edge(lnode, node) ||
-            unreachable_nodes.contains(lnode))
+            unreachable_nodes.contains(lnode) ||
+            !IsReachableFromBos(lattice, lnode))
           continue;
         Hypothesis* hyp = pool.Allocate();
         hyp->node = lnode;
@@ -328,6 +330,7 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
       FindBestPredecessor(lattice, &rnode, scorer);
     }
     FindBestPredecessor(lattice, lattice.eos_node(), scorer);
+    if (lattice.eos_node()->prev == nullptr) return {};
 
     using Hypothesis = Hypothesis<StateT>;
     using HypothesisPool = HypothesisPool<StateT>;
@@ -377,7 +380,8 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
 
       for (NodeT* lnode : lattice.end_nodes(node->begin())) {
         if (!lattice.IsNodeAllowed(lnode) || !lattice.has_edge(lnode, node) ||
-            unreachable_nodes.contains(lnode))
+            unreachable_nodes.contains(lnode) ||
+            !IsReachableFromBos(lattice, lnode))
           continue;
         // Without this cap an unsatisfiable constraint can enumerate an
         // exponential number of paths.
@@ -442,6 +446,7 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
       FindBestPredecessor(lattice, &rnode, scorer);
     }
     FindBestPredecessor(lattice, lattice.eos_node(), scorer);
+    if (lattice.eos_node()->prev == nullptr) return {};
 
     // Uses A* search to enumerate N-bests, and stop when the path constraint
     // is satisfied.
@@ -494,7 +499,8 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
 
       for (NodeT* lnode : lattice.end_nodes(node->begin())) {
         if (!lattice.IsNodeAllowed(lnode) || !lattice.has_edge(lnode, node) ||
-            unreachable_nodes.contains(lnode))
+            unreachable_nodes.contains(lnode) ||
+            !IsReachableFromBos(lattice, lnode))
           continue;
         Hypothesis* hyp = pool.Allocate();
         hyp->node = lnode;
@@ -582,6 +588,10 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
   using Agenda =
       std::priority_queue<Hypothesis<StateT>*, std::vector<Hypothesis<StateT>*>,
                           HypothesisCompare<StateT>>;
+  static bool IsReachableFromBos(const LatticeT& lattice, const NodeT* node) {
+    return node == lattice.bos_node() || node->prev != nullptr;
+  }
+
   static void FindBestPredecessor(const LatticeT& lattice, NodeT* rnode,
                                   ScorerRef scorer) {
     rnode->prev = nullptr;
@@ -591,9 +601,8 @@ class TextLatticeViterbiDecoder : public TextLatticeDecoderInterface<LatticeT> {
     float best_score = 0.0;
     NodeT* best_node = nullptr;
     for (NodeT* lnode : lattice.prev_nodes(rnode)) {
-      const bool is_reachable =
-          lnode->prev != nullptr || lnode == lattice.bos_node();
-      if (!lattice.IsNodeAllowed(lnode) || !is_reachable) continue;
+      if (!lattice.IsNodeAllowed(lnode) || !IsReachableFromBos(lattice, lnode))
+        continue;
 
       const float score = lnode->backtrace_score + scorer(*lnode, *rnode);
       if (best_node == nullptr || score > best_score) {
