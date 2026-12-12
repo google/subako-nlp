@@ -20,14 +20,14 @@ module(
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "aspect_rules_esbuild", version = "0.27.1")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-bazel_dep(name = "rules_cc", version = "0.2.26")
+bazel_dep(name = "rules_cc", version = "0.2.30")
 bazel_dep(name = "rules_license", version = "1.0.0")
-bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "rules_proto", version = "7.1.0")
 bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
 bazel_dep(name = "abseil-cpp", version = "20260817.0")
 bazel_dep(name = "gloop", version = "20261006.0")
-bazel_dep(name = "protobuf", version = "36.0.bcr.1")
+bazel_dep(name = "protobuf", version = "37.0")
 bazel_dep(name = "flatbuffers", version = "25.12.19.bcr.1")
 bazel_dep(name = "xxhash", version = "0.8.3.bcr.1")
 bazel_dep(name = "icu", version = "78.2.bcr.3")
@@ -36,7 +36,7 @@ bazel_dep(name = "marisa-trie", version = "0.3.1.bcr.2")
 
 # Dev dependencies.
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1", dev_dependency = True)
-bazel_dep(name = "google_benchmark", version = "1.9.5", dev_dependency = True)
+bazel_dep(name = "google_benchmark", version = "1.10.0", dev_dependency = True)
 bazel_dep(name = "protobuf-matchers", version = "0.1.2", dev_dependency = True)
 bazel_dep(name = "docker_toolchain", version = "0.1", dev_dependency = True)
 
@@ -48,23 +48,19 @@ local_path_override(
 # Pin abseil-cpp to a commit compatible with gloop.
 git_override(
     module_name = "abseil-cpp",
-    commit = "e92c357f19dfd9c2390d388aaa98e72adb2abac0",
+    commit = "eff33cfb3b55efb344cd6f82cbebde6335c0175c",
     remote = "https://github.com/abseil/abseil-cpp",
 )
 
-# Pin gloop to a commit that exports required targets and expose
-# google_benchmark to dependent modules.
+# Pin gloop to a commit that exports required targets.
 git_override(
     module_name = "gloop",
-    commit = "c26a6fedb616e9660113d83fdb9c7e0cf7f34d89",
-    patch_cmds = [
-        "sed -i '/google_benchmark/s/, dev_dependency = True//' MODULE.bazel",
-    ],
+    commit = "a6633c520b1324de046a5b55cd3662aaa20e379f",
     remote = "https://github.com/abseil/gloop",
 )
 
 git_override(
     module_name = "tcmalloc",
-    commit = "d2d40a163c32a1667a125cac232c187febc31ba5",
+    commit = "0c30c0f90303784ddcee8f7e9311bf5574f888f7",
     remote = "https://github.com/google/tcmalloc",
 )

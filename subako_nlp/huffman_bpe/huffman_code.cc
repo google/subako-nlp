@@ -192,7 +192,8 @@ HuffmanDecoder::HuffmanDecoder(absl::string_view serialized) {
   code->InitializeEncoder(&encoder);
 
   decoder_ = std::make_unique<TableDecoder<HuffmanEncoder::kMaxLength>>();
-  decoder_->InitializeFromEncoder(&encoder);
+  status_ = decoder_->TryInitializeFromEncoder(&encoder);
+  if (!status_.ok()) return;
 
   serialized.remove_prefix(consumed);
   status_ = DeserializeSymbols(serialized, encoder.MaxSymbol(), &symbols_);
