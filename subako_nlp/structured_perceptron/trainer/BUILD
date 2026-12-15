@@ -86,6 +86,7 @@ cc_test(
     deps = [
         ":instance",
         ":online_trainer",
+        ":optimizer",
         ":optimizer_from_params",
         ":optimizer_params_cc_proto",
         "//subako_nlp/structured_perceptron:feature",
@@ -93,6 +94,7 @@ cc_test(
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
     ],

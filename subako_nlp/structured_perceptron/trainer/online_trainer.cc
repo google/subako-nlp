@@ -70,24 +70,28 @@ absl::Status OnlineTrainer::Train(
     OptimizerInterface* optimizer, FloatFeatureWeightVector* weights,
     float* absl_nullable best_accuracy,
     std::optional<std::mt19937_64::result_type> seed) const {
+  return Train(optimizer, weights, best_accuracy, TrainOptions{.seed = seed});
+}
+
+absl::Status OnlineTrainer::Train(OptimizerInterface* optimizer,
+                                  FloatFeatureWeightVector* weights,
+                                  float* absl_nullable best_accuracy,
+                                  const TrainOptions& options) const {
   RET_CHECK(!train_instances_.empty());
   RET_CHECK(weights);
+  RET_CHECK_GT(options.max_epochs, 0);
+  RET_CHECK_GT(options.best_tolerant_epochs, 0);
 
   LOG(INFO) << "Number of sentences:  " << train_instances_.size();
   LOG(INFO) << "Initial weights size: " << weights->size();
+  LOG(INFO) << "Max epochs:           " << options.max_epochs;
+  LOG(INFO) << "Best tolerant epochs: " << options.best_tolerant_epochs;
   LOG(INFO) << *optimizer;
 
   for (const std::unique_ptr<InstanceInterface>& inst : train_instances_)
     inst->Init();
   for (const std::unique_ptr<InstanceInterface>& inst : test_instances_)
     inst->Init();
-
-  // Maximum number of epochs.
-  constexpr int kMaxEpoch = 100;
-
-  // Maximum number of consecutive epochs with decreasing accuracy or very small
-  // increases of accuracy.
-  constexpr int kBestTolerantEpoch = 8;
 
   evaluation::MetricAggregator train_metric_aggregator, test_metric_aggregator;
 
@@ -114,7 +118,7 @@ absl::Status OnlineTrainer::Train(
 
   float max_test_accuracy = test_metric_aggregator.accuracy();
   int converge = 0;  // Epochs in a row without improvement (see below)
-  int best_epoch = 0;
+  int best_epoch = -1;
   FloatFeatureWeightVector best_weights = *weights;
 
   std::vector<int> instance_index(train_instances_.size());
@@ -123,14 +127,15 @@ absl::Status OnlineTrainer::Train(
   // We use a fixed random seed for reproducibility.
   // Models trained from the same data and with the same hyperparameters
   // will be identical.
-  std::mt19937_64::result_type seed_value =
-      seed.has_value() ? seed.value() : std::mt19937_64::default_seed;
+  std::mt19937_64::result_type seed_value = options.seed.has_value()
+                                                ? options.seed.value()
+                                                : std::mt19937_64::default_seed;
   std::mt19937_64 rand_gen(seed_value);
-  for (int epoch = 0; epoch < kMaxEpoch; ++epoch) {
+  for (int epoch = 0; epoch < options.max_epochs; ++epoch) {
     float sum_loss = 0.0;
     train_metric_aggregator.Clear();
     test_metric_aggregator.Clear();
-    if (seed.has_value()) {
+    if (options.seed.has_value()) {
       Shuffle(instance_index.begin(), instance_index.end(), &rand_gen);
     }
 
@@ -185,7 +190,7 @@ absl::Status OnlineTrainer::Train(
     // Stop the iteration if test accuracy decreases (or doesn't increase).
     if (test_metric_aggregator.accuracy() <= max_test_accuracy) {
       ++converge;
-      if (converge == kBestTolerantEpoch) break;
+      if (converge == options.best_tolerant_epochs) break;
     } else {
       converge = 0;
     }
@@ -202,7 +207,7 @@ absl::Status OnlineTrainer::Train(
     if (sum_loss == 0) break;
   }
 
-  if (best_epoch + 1 != kMaxEpoch) *weights = std::move(best_weights);
+  if (best_epoch + 1 != options.max_epochs) *weights = std::move(best_weights);
   if (best_accuracy != nullptr) *best_accuracy = max_test_accuracy;
 
   return absl::OkStatus();

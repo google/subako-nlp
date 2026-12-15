@@ -70,9 +70,28 @@ class OnlineTrainer {
   // Returns the size of test data.
   int test_size() const { return test_instances_.size(); }
 
+  struct TrainOptions {
+    // Maximum number of epochs.
+    int max_epochs = 100;
+
+    // Maximum number of consecutive epochs without test accuracy improvement
+    // before stopping early.
+    int best_tolerant_epochs = 8;
+
+    // Random seed for shuffling training instances each epoch. If nullopt,
+    // instances are processed in insertion order without shuffling.
+    std::optional<std::mt19937_64::result_type> seed =
+        std::mt19937_64::default_seed;
+  };
+
   // Performs training with `weights`.
   // You can pass pre-trained non-zero `weights`.
-  // `metric` stores the basic stats for training
+  absl::Status Train(OptimizerInterface* optimizer,
+                     FloatFeatureWeightVector* weights,
+                     float* absl_nullable best_accuracy,
+                     const TrainOptions& options) const;
+
+  // Convenience overload using default `TrainOptions` with a custom `seed`.
   absl::Status Train(OptimizerInterface* optimizer,
                      FloatFeatureWeightVector* weights,
                      float* absl_nullable best_accuracy = nullptr,

@@ -18,8 +18,10 @@
 #include <cmath>
 #include <cstddef>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +29,7 @@
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_split.h"
@@ -38,6 +41,7 @@
 #include "protobuf-matchers/protocol-buffer-matchers.h"
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/trainer/instance.h"
+#include "subako_nlp/structured_perceptron/trainer/optimizer.h"
 #include "subako_nlp/structured_perceptron/trainer/optimizer_from_params.h"
 #include "subako_nlp/structured_perceptron/trainer/optimizer_params.pb.h"
 
@@ -186,6 +190,200 @@ TEST(OnlineTrainerTest, EndToEndArowFobos) {
   // TODO: Investigate why this fails to produce a good classifier.
   // EXPECT_EQ(1.0, accuracy);
   // EXPECT_THAT(wvec, ::testing::Contains(0.0f));
+}
+
+namespace {
+
+// Fake optimizer that increments weights[0] by 1 on each update so test
+// instances can observe the exact training step deterministically.
+class StepOptimizer : public OptimizerInterface {
+ public:
+  absl::Status Optimize(
+      const std::vector<std::unique_ptr<InstanceInterface>>& xs,
+      const InstanceInterface::Result& result,
+      FloatFeatureWeightVector* weights, float* sum_loss) override {
+    weights->MaybeExpand(0, 0.0f);
+    (*weights)[0] += 1.0f;
+    *sum_loss += result.loss;
+    return absl::OkStatus();
+  }
+
+ protected:
+  void PrintDebugString(std::ostream& os) const override {
+    os << "StepOptimizer";
+  }
+};
+
+class ConstantLossInstance : public InstanceInterface {
+ public:
+  explicit ConstantLossInstance(int& decode_count)
+      : decode_count_(decode_count) {}
+
+  Result Decode(const FloatFeatureWeightVector& weight_vector) override {
+    ++decode_count_;
+    Result result;
+    result.loss = 1.0f;
+    result.cmatrix.set_false_negative(1);
+    return result;
+  }
+
+ private:
+  int& decode_count_;
+};
+
+// Test instance whose accuracy is a deterministic function of weights[0]
+// (0 at INIT, 1 after epoch 0, 2 after epoch 1, ...).
+class ScriptedAccuracyInstance : public InstanceInterface {
+ public:
+  explicit ScriptedAccuracyInstance(std::function<int(int)> tp_for_step)
+      : tp_for_step_(std::move(tp_for_step)) {}
+
+  Result Decode(const FloatFeatureWeightVector& weight_vector) override {
+    const int step = weight_vector.empty()
+                         ? 0
+                         : static_cast<int>(std::lround(weight_vector[0]));
+    const int tp = tp_for_step_(step);
+    Result result;
+    result.cmatrix.set_true_positive(tp);
+    result.cmatrix.set_false_positive(100 - tp);
+    return result;
+  }
+
+ private:
+  std::function<int(int)> tp_for_step_;
+};
+
+}  // namespace
+
+TEST(OnlineTrainerTest, MaxEpochsLimitsIterations) {
+  int train_decodes = 0;
+  OnlineTrainer trainer;
+  ABSL_ASSERT_OK(
+      trainer.Add(std::make_unique<ConstantLossInstance>(train_decodes)));
+  ABSL_ASSERT_OK(trainer.AddTest(std::make_unique<ScriptedAccuracyInstance>(
+      [](int step) { return step; })));
+
+  StepOptimizer optimizer;
+  FloatFeatureWeightVector weights;
+  weights.push_back(0.0f);
+  float best_accuracy = -1.0f;
+  ABSL_ASSERT_OK(
+      trainer.Train(&optimizer, &weights, &best_accuracy,
+                    OnlineTrainer::TrainOptions{.max_epochs = 4,
+                                                .best_tolerant_epochs = 10}));
+
+  EXPECT_EQ(train_decodes, 4);
+  EXPECT_FLOAT_EQ(weights[0], 4.0f);
+  EXPECT_FLOAT_EQ(best_accuracy, 0.04f);
+}
+
+TEST(OnlineTrainerTest, BestTolerantEpochsControlsEarlyStopping) {
+  // Accuracy rises on epoch 0 (step 1: 50%), plateaus for 4 epochs
+  // (steps 2..5: 50%), then improves on epoch 5 (step 6: 90%) before dropping.
+  auto plateau_then_improve = [](int step) {
+    if (step == 0) return 20;
+    if (step >= 1 && step <= 5) return 50;
+    if (step == 6) return 90;
+    return 50;
+  };
+
+  {
+    int train_decodes = 0;
+    OnlineTrainer trainer;
+    ABSL_ASSERT_OK(
+        trainer.Add(std::make_unique<ConstantLossInstance>(train_decodes)));
+    ABSL_ASSERT_OK(trainer.AddTest(
+        std::make_unique<ScriptedAccuracyInstance>(plateau_then_improve)));
+
+    StepOptimizer optimizer;
+    FloatFeatureWeightVector weights;
+    weights.push_back(0.0f);
+    float best_accuracy = -1.0f;
+    ABSL_ASSERT_OK(
+        trainer.Train(&optimizer, &weights, &best_accuracy,
+                      OnlineTrainer::TrainOptions{.max_epochs = 20,
+                                                  .best_tolerant_epochs = 3}));
+
+    // Epoch 0 improves (step 1), epochs 1-3 stall -> stops after 4 epochs.
+    EXPECT_EQ(train_decodes, 4);
+    EXPECT_FLOAT_EQ(weights[0], 1.0f);
+    EXPECT_FLOAT_EQ(best_accuracy, 0.50f);
+  }
+
+  {
+    int train_decodes = 0;
+    OnlineTrainer trainer;
+    ABSL_ASSERT_OK(
+        trainer.Add(std::make_unique<ConstantLossInstance>(train_decodes)));
+    ABSL_ASSERT_OK(trainer.AddTest(
+        std::make_unique<ScriptedAccuracyInstance>(plateau_then_improve)));
+
+    StepOptimizer optimizer;
+    FloatFeatureWeightVector weights;
+    weights.push_back(0.0f);
+    float best_accuracy = -1.0f;
+    ABSL_ASSERT_OK(
+        trainer.Train(&optimizer, &weights, &best_accuracy,
+                      OnlineTrainer::TrainOptions{.max_epochs = 20,
+                                                  .best_tolerant_epochs = 5}));
+
+    // Survives 4 stale epochs (epochs 1-4), hits 90% on epoch 5 (step 6),
+    // then stalls for 5 epochs (epochs 6-10) -> stops after 11 epochs.
+    EXPECT_EQ(train_decodes, 11);
+    EXPECT_FLOAT_EQ(weights[0], 6.0f);
+    EXPECT_FLOAT_EQ(best_accuracy, 0.90f);
+  }
+}
+
+TEST(OnlineTrainerTest, MaxEpochsOneRestoresInitialWeightsOnImmediateStop) {
+  int train_decodes = 0;
+  OnlineTrainer trainer;
+  ABSL_ASSERT_OK(
+      trainer.Add(std::make_unique<ConstantLossInstance>(train_decodes)));
+  ABSL_ASSERT_OK(trainer.AddTest(std::make_unique<ScriptedAccuracyInstance>(
+      [](int step) { return step == 0 ? 80 : 20; })));
+
+  StepOptimizer optimizer;
+  FloatFeatureWeightVector weights;
+  weights.push_back(0.0f);
+  float best_accuracy = -1.0f;
+  ABSL_ASSERT_OK(trainer.Train(
+      &optimizer, &weights, &best_accuracy,
+      OnlineTrainer::TrainOptions{.max_epochs = 1, .best_tolerant_epochs = 1}));
+
+  EXPECT_EQ(train_decodes, 1);
+  EXPECT_FLOAT_EQ(weights[0], 0.0f);
+  EXPECT_FLOAT_EQ(best_accuracy, 0.80f);
+}
+
+TEST(OnlineTrainerTest, InvalidTrainOptionsReturnError) {
+  int train_decodes = 0;
+  OnlineTrainer trainer;
+  ABSL_ASSERT_OK(
+      trainer.Add(std::make_unique<ConstantLossInstance>(train_decodes)));
+
+  StepOptimizer optimizer;
+  FloatFeatureWeightVector weights;
+  weights.push_back(0.0f);
+
+  EXPECT_FALSE(trainer
+                   .Train(&optimizer, &weights, nullptr,
+                          OnlineTrainer::TrainOptions{.max_epochs = 0})
+                   .ok());
+  EXPECT_FALSE(trainer
+                   .Train(&optimizer, &weights, nullptr,
+                          OnlineTrainer::TrainOptions{.max_epochs = -1})
+                   .ok());
+  EXPECT_FALSE(
+      trainer
+          .Train(&optimizer, &weights, nullptr,
+                 OnlineTrainer::TrainOptions{.best_tolerant_epochs = 0})
+          .ok());
+  EXPECT_FALSE(
+      trainer
+          .Train(&optimizer, &weights, nullptr,
+                 OnlineTrainer::TrainOptions{.best_tolerant_epochs = -1})
+          .ok());
 }
 
 }  // namespace subako_nlp
