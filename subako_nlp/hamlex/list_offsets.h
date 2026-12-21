@@ -52,7 +52,7 @@ class ListOffsets {
 
   // Requires: The underlying data of the decoder must outlive this array.
   explicit ListOffsets(elias_fano::Decoder&& decoder)
-      : decoder_(std::move(decoder)), end_(decoder.end()) {}
+      : decoder_(std::move(decoder)) {}
 
   // Given an element index, returns its corresponding span.
   Span Get(std::uint32_t id) const {
@@ -65,7 +65,6 @@ class ListOffsets {
 
  private:
   elias_fano::Decoder decoder_;
-  elias_fano::Decoder::iterator end_;
 };
 
 }  // namespace subako_nlp::hamlex
