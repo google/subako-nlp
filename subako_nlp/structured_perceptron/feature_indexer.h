@@ -205,9 +205,10 @@ class FeatureIndexer : public BaseFeatureIndexer {
     if (ABSL_PREDICT_FALSE(decoder_->size() == 0)) {
       return IndexedFloatFeature::kInvalidIndex;
     }
-    const auto idx = decoder_->LowerBound(fp);
-    if (idx < decoder_->size() && *decoder_->IteratorAt(idx) == fp) return idx;
-    return IndexedFloatFeature::kInvalidIndex;
+    const std::size_t idx = decoder_->Find(fp);
+    return idx < decoder_->size()
+               ? static_cast<IndexedFloatFeature::IndexType>(idx)
+               : IndexedFloatFeature::kInvalidIndex;
   }
 
   std::optional<elias_fano::Decoder> decoder_;

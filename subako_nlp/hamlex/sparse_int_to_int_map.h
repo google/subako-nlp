@@ -35,9 +35,8 @@ class SparseIntToIntMap {
   static absl::StatusOr<SparseIntToIntMap> From(const SparseIntToIntMapFb* fb);
 
   std::optional<uint64_t> operator[](uint64_t key) const {
-    const uint32_t index = key_decoder_.LowerBound(key);
-    if (index >= key_decoder_.size() ||
-        *key_decoder_.IteratorAt(index) != key) {
+    const std::size_t index = key_decoder_.Find(key);
+    if (index >= key_decoder_.size()) {
       return std::nullopt;
     }
     return value_decoder_[index];

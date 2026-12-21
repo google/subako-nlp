@@ -48,19 +48,19 @@ local_path_override(
 # Pin abseil-cpp to a commit compatible with gloop.
 git_override(
     module_name = "abseil-cpp",
-    commit = "eff33cfb3b55efb344cd6f82cbebde6335c0175c",
+    commit = "79ededf35892ebcfe81effc93bbbc5e334b17d62",
     remote = "https://github.com/abseil/abseil-cpp",
 )
 
 # Pin gloop to a commit that exports required targets.
 git_override(
     module_name = "gloop",
-    commit = "a6633c520b1324de046a5b55cd3662aaa20e379f",
+    commit = "0089dbae30c17a371d33061d9c92b4e366449925",
     remote = "https://github.com/abseil/gloop",
 )
 
 git_override(
     module_name = "tcmalloc",
-    commit = "0c30c0f90303784ddcee8f7e9311bf5574f888f7",
+    commit = "3c1e19ea659fb517e82f6e45c92f33b96adc2b56",
     remote = "https://github.com/google/tcmalloc",
 )
