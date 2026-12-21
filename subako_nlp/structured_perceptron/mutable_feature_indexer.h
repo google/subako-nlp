@@ -31,7 +31,6 @@
 #include "absl/types/span.h"
 #include "flatbuffers/buffer.h"
 #include "flatbuffers/flatbuffer_builder.h"
-#include "gloop/util/status/ret_check.h"
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.lite.fbs.h"
@@ -122,16 +121,6 @@ class MutableFeatureIndexer : public BaseFeatureIndexer {
                                    debug_features_opt);
   }
 
-  // TODO: Remove once callers migrate to FlatBufferBuilder&.
-  template <typename DebugFeature = std::string>
-  absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
-      flatbuffers::FlatBufferBuilder* fbb,
-      std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features_opt =
-          nullptr) const {
-    RET_CHECK_NE(fbb, nullptr);
-    return Save<DebugFeature>(*fbb, debug_features_opt);
-  }
-
   // Adds or a sets a weight for the given key.
   // Saves debug feature information.
   template <typename DebugFeature>
@@ -161,8 +150,6 @@ class MutableFeatureIndexer : public BaseFeatureIndexer {
   mutable FloatFeatureWeightVector weight_vector_;
 
   absl::Status status_;
-
-  friend class ConcurrentFeatureCollector;
 };
 
 }  // namespace subako_nlp

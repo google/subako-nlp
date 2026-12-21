@@ -136,22 +136,9 @@ flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> BuildFeatureKeysData(
                           encoded.size());
 }
 
-flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> BuildFeatureKeysData(
-    const std::vector<IndexedFloatFeature::IndexType>& keys,
-    flatbuffers::FlatBufferBuilder* fbb) {
-  CHECK(fbb != nullptr);
-  return BuildFeatureKeysData(keys, *fbb);
-}
-
 flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> CopyFeatureKeysData(
     const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder& fbb) {
   return CreateVectorFromVector(data.keys(), &fbb, kEliasFanoAlignment);
-}
-
-flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> CopyFeatureKeysData(
-    const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder* fbb) {
-  CHECK(fbb != nullptr);
-  return CopyFeatureKeysData(data, *fbb);
 }
 
 flatbuffers::Offset<void> CopyFeatureWeightsData(
@@ -183,12 +170,6 @@ flatbuffers::Offset<void> CopyFeatureWeightsData(
     case FeatureWeightsData::NONE:
       return {0};
   }
-}
-
-flatbuffers::Offset<void> CopyFeatureWeightsData(
-    const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder* fbb) {
-  CHECK(fbb != nullptr);
-  return CopyFeatureWeightsData(data, *fbb);
 }
 
 flatbuffers::Offset<FeatureLookupCache> CopyFeatureLookupCache(
@@ -281,12 +262,6 @@ flatbuffers::Offset<FeatureIndexerData> CopyFeatureIndexerData(
                                   data.hash_fn(), fb_cache);
 }
 
-flatbuffers::Offset<FeatureIndexerData> CopyFeatureIndexerData(
-    const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder* fbb) {
-  CHECK(fbb != nullptr);
-  return CopyFeatureIndexerData(data, *fbb);
-}
-
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
 BuildFeatureIndexerDataFromVectors(
     const std::vector<uint32_t>& keys, const FloatFeatureWeightVector& weights,
@@ -298,16 +273,6 @@ BuildFeatureIndexerDataFromVectors(
   return CreateFeatureIndexerData(fbb, fb_keys,
                                   FeatureWeightsData::FeatureWeightsFloats,
                                   fb_weights, hash_fn, lookup_cache);
-}
-
-absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
-BuildFeatureIndexerDataFromVectors(
-    const std::vector<uint32_t>& keys, const FloatFeatureWeightVector& weights,
-    FeatureIndexerHashFunction hash_fn, flatbuffers::FlatBufferBuilder* fbb,
-    flatbuffers::Offset<FeatureLookupCache> lookup_cache) {
-  RET_CHECK_NE(fbb, nullptr);
-  return BuildFeatureIndexerDataFromVectors(keys, weights, hash_fn, *fbb,
-                                            lookup_cache);
 }
 
 absl::Status LoadFeatureIndexerData(

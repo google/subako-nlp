@@ -200,7 +200,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
-        "@gloop//gloop/util/status:ret_check",
     ],
 )
 
@@ -220,7 +219,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
-        "@gloop//gloop/util/status:ret_check",
     ],
 )
 
@@ -233,7 +231,6 @@ cc_library(
         ":feature_indexer",
         ":feature_indexer_build",
         ":feature_indexer_cc_fbs",
-        ":mutable_feature_indexer",
         ":mutable_feature_weights",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",

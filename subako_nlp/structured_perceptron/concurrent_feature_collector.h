@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <utility>
 #include <vector>
 
 #include "absl/base/optimization.h"
@@ -30,14 +29,12 @@
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
-#include "absl/status/status_builder.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/types/span.h"
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.lite.fbs.h"
-#include "subako_nlp/structured_perceptron/mutable_feature_indexer.h"
 #include "subako_nlp/structured_perceptron/mutable_feature_weights.h"
 
 namespace subako_nlp {
@@ -53,8 +50,8 @@ namespace subako_nlp {
 // thread must not interleave calls to `idFromFingerprint()` between multiple
 // concurrent collector instances, as this triggers re-registration on every
 // call. All worker threads calling `idFromFingerprint()` must complete and join
-// before `Flush()`, `set_count_frequencies()`, `ToMutableFeatureIndexer()`, or
-// `ToMutableFeatureWeights()` is called.
+// before `Flush()`, `set_count_frequencies()`, or `ToMutableFeatureWeights()`
+// is called.
 class ConcurrentFeatureCollector : public BaseFeatureIndexer {
  public:
   explicit ConcurrentFeatureCollector(FeatureIndexerHashFunction hash_fn)
@@ -65,23 +62,6 @@ class ConcurrentFeatureCollector : public BaseFeatureIndexer {
                                ? feature_indexer_data->hash_fn()
                                : FeatureIndexerHashFunction::FARMHASH32),
         status_(Load(feature_indexer_data)) {}
-
-  explicit ConcurrentFeatureCollector(MutableFeatureIndexer&& fi)
-      : BaseFeatureIndexer(fi.hash_fn_),
-        dic_(std::move(fi.dic_)),
-        weight_vector_(std::move(fi.weight_vector_)) {
-    if (dic_.size() != weight_vector_.size()) {
-      status_ = absl::StatusBuilder(absl::StatusCode::kInvalidArgument)
-                << "dic.size() != weight_vector.size() (" << dic_.size()
-                << " != " << weight_vector_.size() << ")";
-      dic_.clear();
-      weight_vector_.clear();
-    } else {
-      feature_counts_.assign(dic_.size(), 0);
-      ResetDicCounts(dic_.size());
-      status_ = absl::OkStatus();
-    }
-  }
 
   // Controls whether subsequent `idFromFingerprint()` calls increment lookup
   // counts. When false, unseen fingerprints are still collected with count 0
@@ -94,8 +74,8 @@ class ConcurrentFeatureCollector : public BaseFeatureIndexer {
   // NOTE: Always returns 0.
   //
   // Collects feature fingerprints and (when enabled) lookup frequencies.
-  // Feature IDs and aggregated counts are materialized by `Flush()`,
-  // `ToMutableFeatureIndexer()`, or `ToMutableFeatureWeights()`.
+  // Feature IDs and aggregated counts are materialized by `Flush()` or
+  // `ToMutableFeatureWeights()`.
   IndexedFloatFeature::IndexType idFromFingerprint(
       IndexedFloatFeature::IndexType fp) const final {
     DCHECK(!is_populated_.load(std::memory_order_acquire))
@@ -133,9 +113,7 @@ class ConcurrentFeatureCollector : public BaseFeatureIndexer {
 
     const auto [it, inserted] =
         ws.counts.try_emplace(fp, count_frequencies_ ? 1u : 0u);
-    if (inserted) {
-      ws.approx_size.store(ws.counts.size(), std::memory_order_relaxed);
-    } else if (count_frequencies_ && it->second < kMaxCount) {
+    if (!inserted && count_frequencies_ && it->second < kMaxCount) {
       ++it->second;
     }
     return 0;
@@ -152,13 +130,6 @@ class ConcurrentFeatureCollector : public BaseFeatureIndexer {
   //
   // Must only be called when no worker threads are calling `idFromFingerprint`.
   void Flush();
-
-  std::size_t ApproximateSize() const;
-
-  // Finalizes collection into a `MutableFeatureIndexer` (discards collected
-  // lookup frequency counts).
-  absl::StatusOr<std::unique_ptr<MutableFeatureIndexer>>
-  ToMutableFeatureIndexer() &&;
 
   // Finalizes collection into a `MutableFeatureWeights`, forwarding aggregated
   // lookup frequency counts for static lookup cache construction.
@@ -197,7 +168,6 @@ class ConcurrentFeatureCollector : public BaseFeatureIndexer {
   struct WorkerSet {
     absl::flat_hash_map<std::uint32_t, std::uint32_t> counts;
     std::array<DicCacheSlot, kDicCacheSize> dic_cache{};
-    std::atomic<std::size_t> approx_size{0};
   };
 
   struct ThreadRegistration {

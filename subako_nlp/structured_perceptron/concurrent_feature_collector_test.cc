@@ -44,8 +44,6 @@ TEST(ConcurrentFeatureCollectorTest, BasicCollectAndConvert) {
   collector.idFromFingerprint(20);
   collector.idFromFingerprint(10);  // duplicate in same thread
 
-  EXPECT_GE(collector.ApproximateSize(), 2);
-
   ABSL_ASSERT_OK_AND_ASSIGN(auto weights,
                             std::move(collector).ToMutableFeatureWeights());
 
@@ -133,8 +131,6 @@ TEST(ConcurrentFeatureCollectorTest, ConcurrentCollectWithBoundedBundle) {
     bundle.JoinAll();
   }
 
-  EXPECT_GE(collector.ApproximateSize(), kMaxKey);
-
   ABSL_ASSERT_OK_AND_ASSIGN(auto weights,
                             std::move(collector).ToMutableFeatureWeights());
 
@@ -167,35 +163,6 @@ TEST(ConcurrentFeatureCollectorTest,
                               std::move(collector).ToMutableFeatureWeights());
     EXPECT_EQ(weights->size(), 20);
   }
-}
-
-TEST(ConcurrentFeatureCollectorTest, WarmupToSecondCollector) {
-  ConcurrentFeatureCollector c1(FeatureIndexerHashFunction::FARMHASH32);
-  c1.idFromFingerprint(1);
-  c1.idFromFingerprint(2);
-
-  ABSL_ASSERT_OK_AND_ASSIGN(auto fi, std::move(c1).ToMutableFeatureIndexer());
-  EXPECT_EQ(fi->size(), 2);
-
-  // Construct second collector from first (ToMutableFeatureIndexer discards
-  // counts from c1).
-  ConcurrentFeatureCollector c2(std::move(*fi));
-  c2.idFromFingerprint(1);  // already in dic
-  c2.idFromFingerprint(3);  // new
-
-  ABSL_ASSERT_OK_AND_ASSIGN(auto weights,
-                            std::move(c2).ToMutableFeatureWeights());
-  EXPECT_EQ(weights->size(), 3);
-  const auto id1 = weights->idFromFingerprint(1);
-  const auto id2 = weights->idFromFingerprint(2);
-  const auto id3 = weights->idFromFingerprint(3);
-  ASSERT_NE(id1, IndexedFloatFeature::kInvalidIndex);
-  ASSERT_NE(id2, IndexedFloatFeature::kInvalidIndex);
-  ASSERT_NE(id3, IndexedFloatFeature::kInvalidIndex);
-  ASSERT_EQ(weights->feature_counts().size(), 3u);
-  EXPECT_EQ(weights->feature_counts()[id1], 1u);
-  EXPECT_EQ(weights->feature_counts()[id2], 0u);
-  EXPECT_EQ(weights->feature_counts()[id3], 1u);
 }
 
 TEST(ConcurrentFeatureCollectorTest, FlushPreservesWarmupAndEvictsDicCache) {

@@ -67,16 +67,6 @@ BuildQuantizedFeatureWeightsData(
   return absl::InvalidArgumentError("Invalid quantization type");
 }
 
-absl::StatusOr<std::pair<FeatureWeightsData, flatbuffers::Offset<void>>>
-BuildQuantizedFeatureWeightsData(
-    quantization::QuantizationType quantization_type,
-    absl::Span<const uint32_t> quantized_weights,
-    const std::vector<float>& codebook, flatbuffers::FlatBufferBuilder* fbb) {
-  RET_CHECK_NE(fbb, nullptr);
-  return BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
-                                          codebook, *fbb);
-}
-
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
 BuildQuantizedFeatureIndexerData(
     const std::vector<uint32_t>& keys,
@@ -91,18 +81,6 @@ BuildQuantizedFeatureIndexerData(
   const auto fb_keys = BuildFeatureKeysData(keys, fbb);
   return CreateFeatureIndexerData(fbb, fb_keys, fb_weights_type, fb_weights,
                                   hash_fn);
-}
-
-absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
-BuildQuantizedFeatureIndexerData(
-    const std::vector<uint32_t>& keys,
-    quantization::QuantizationType quantization_type,
-    absl::Span<const uint32_t> quantized_weights,
-    const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
-    flatbuffers::FlatBufferBuilder* fbb) {
-  RET_CHECK_NE(fbb, nullptr);
-  return BuildQuantizedFeatureIndexerData(
-      keys, quantization_type, quantized_weights, codebook, hash_fn, *fbb);
 }
 
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
@@ -129,14 +107,6 @@ QuantizeFeatureIndexerData(const FeatureIndexerData* data,
   const auto fb_cache = CopyFeatureLookupCache(*data, fbb);
   return CreateFeatureIndexerData(fbb, fb_keys, fb_weights_type, fb_weights,
                                   data->hash_fn(), fb_cache);
-}
-
-absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
-QuantizeFeatureIndexerData(const FeatureIndexerData* data,
-                           quantization::QuantizationType quantization_type,
-                           flatbuffers::FlatBufferBuilder* fbb) {
-  RET_CHECK_NE(fbb, nullptr);
-  return QuantizeFeatureIndexerData(data, quantization_type, *fbb);
 }
 
 }  // namespace subako_nlp

@@ -33,7 +33,6 @@
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.lite.fbs.h"
 #include "subako_nlp/structured_perceptron/feature_indexer_build.h"
-#include "subako_nlp/structured_perceptron/mutable_feature_indexer.h"
 #include "subako_nlp/structured_perceptron/mutable_feature_weights.h"
 
 namespace subako_nlp {
@@ -55,15 +54,6 @@ void ConcurrentFeatureCollector::ResetDicCounts(std::size_t size) {
     return;
   }
   dic_counts_ = std::make_unique<std::atomic<std::uint32_t>[]>(size);
-}
-
-std::size_t ConcurrentFeatureCollector::ApproximateSize() const {
-  absl::MutexLock lock(mutex_);
-  std::size_t seen_count = 0;
-  for (const auto& ws : worker_sets_) {
-    seen_count += ws->approx_size.load(std::memory_order_relaxed);
-  }
-  return dic_.size() + seen_count;
 }
 
 void ConcurrentFeatureCollector::MergeWorkers() {
@@ -151,15 +141,6 @@ void ConcurrentFeatureCollector::PopulateFromSeen() {
   if (is_populated_.load(std::memory_order_acquire)) return;
   is_populated_.store(true, std::memory_order_release);
   MergeWorkers();
-}
-
-absl::StatusOr<std::unique_ptr<MutableFeatureIndexer>>
-ConcurrentFeatureCollector::ToMutableFeatureIndexer() && {
-  ABSL_RETURN_IF_ERROR(status_);
-  PopulateFromSeen();
-  feature_counts_.clear();
-  return MutableFeatureIndexer::Make(std::move(dic_), std::move(weight_vector_),
-                                     hash_fn_);
 }
 
 absl::StatusOr<std::unique_ptr<MutableFeatureWeights>>
