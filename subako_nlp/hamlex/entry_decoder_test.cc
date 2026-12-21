@@ -92,6 +92,31 @@ TEST(EntryDecoderTest, EmptyTest) {
   const std::vector<TestEntryDecoder::value_type> fields(entry_decoder.begin(),
                                                          entry_decoder.end());
   EXPECT_THAT(fields, IsEmpty());
+  EXPECT_TRUE(entry_decoder.data().empty());
+}
+
+TEST(EntryDecoderTest, SequentialEntriesConsumeMaskBeforePayload) {
+  std::string data;
+  EncodeVarint32(&data, 0b101);
+  data += 'x';
+  data.append("ab");
+  EncodeVarint32(&data, 0b100);
+  data.append("cd");
+
+  TestFieldsDecoder fields_decoder{SingleByteDecoder<char>{},
+                                   FixedSizeInlineStringDecoder{2}};
+
+  TestEntryDecoder first{&fields_decoder, data};
+  const std::vector<TestEntryDecoder::value_type> first_fields(first.begin(),
+                                                               first.end());
+  EXPECT_THAT(first_fields, ElementsAre(IsOkAndHolds(TestField{'x'}),
+                                        IsOkAndHolds(TestField{"ab"})));
+
+  TestEntryDecoder second{&fields_decoder, first.data()};
+  const std::vector<TestEntryDecoder::value_type> second_fields(second.begin(),
+                                                                second.end());
+  EXPECT_THAT(second_fields, ElementsAre(IsOkAndHolds(TestField{"cd"})));
+  EXPECT_TRUE(second.data().empty());
 }
 
 }  // namespace

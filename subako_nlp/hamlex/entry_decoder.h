@@ -104,15 +104,16 @@ class EntryDecoder {
       : fields_decoder_(fields_decoder),
         data_(data),
         fields_mask_(fields_mask) {
-    if (!AtEnd()) {
-      value_ = fields_decoder_->Decode(fields_mask_.CurrentId(), data_);
-    }
+    DecodeFirst();
   }
 
   // Requires: `fields_decoder` must outlive the `EntryDecoder`.
   explicit EntryDecoder(const FieldsDecoderT* fields_decoder,
                         absl::string_view data)
-      : EntryDecoder(fields_decoder, FieldsMask::Decode(data), data) {}
+      : fields_decoder_(fields_decoder), data_(data) {
+    fields_mask_ = FieldsMask::Decode(data_);
+    DecodeFirst();
+  }
 
   EntryDecoder() : fields_decoder_(nullptr), fields_mask_() {}
 
@@ -138,6 +139,12 @@ class EntryDecoder {
   absl::string_view data() const { return data_; }
 
  private:
+  void DecodeFirst() {
+    if (!AtEnd()) {
+      value_ = fields_decoder_->Decode(fields_mask_.CurrentId(), data_);
+    }
+  }
+
   bool DecodeNext() {
     const FieldId nextId = fields_mask_.NextId();
     if (nextId == kInvalidFieldId) return false;
