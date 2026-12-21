@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 
+#include "absl/base/optimization.h"
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -34,6 +35,16 @@
 #include "xxhash.h"
 
 namespace subako_nlp {
+
+// Maximum number of 2-slot buckets accepted when loading or remapping a
+// `FeatureLookupCache` (2^26 buckets = 2^27 entries = 1 GiB).
+inline constexpr std::size_t kMaxLookupCacheBuckets = std::size_t{1} << 26;
+
+// Validates the structural header of `lookup_cache` (non-null entries,
+// non-zero `hash_multiplier`, even entry count with power-of-two bucket count
+// in `[1, kMaxLookupCacheBuckets]`) and returns `num_buckets`.
+absl::StatusOr<std::size_t> ValidateLookupCacheHeader(
+    const FeatureLookupCache& lookup_cache);
 
 inline uint32_t FingerprintXxHash32(absl::string_view data) {
   return XXH32(data.data(), data.size(), /*seed=*/0);
@@ -175,12 +186,29 @@ class FeatureIndexer : public BaseFeatureIndexer {
   // The total in-memory size and the sizes of individual parts.
   std::string SizeDebugString() const;
 
+  // Returns the number of slots in the static lookup cache, or 0 if absent.
+  std::size_t lookup_cache_size() const;
+
  protected:
   explicit FeatureIndexer(const FeatureIndexerData* feature_indexer_data)
       : BaseFeatureIndexer(feature_indexer_data != nullptr
                                ? feature_indexer_data->hash_fn()
                                : FeatureIndexerHashFunction::FARMHASH32),
         status_(Load(feature_indexer_data)) {}
+
+  const FeatureIndexerData* feature_indexer_data() const {
+    return feature_indexer_data_;
+  }
+
+  IndexedFloatFeature::IndexType LookupDecoder(
+      IndexedFloatFeature::IndexType fp) const {
+    if (ABSL_PREDICT_FALSE(decoder_->size() == 0)) {
+      return IndexedFloatFeature::kInvalidIndex;
+    }
+    const auto idx = decoder_->LowerBound(fp);
+    if (idx < decoder_->size() && *decoder_->IteratorAt(idx) == fp) return idx;
+    return IndexedFloatFeature::kInvalidIndex;
+  }
 
   std::optional<elias_fano::Decoder> decoder_;
 

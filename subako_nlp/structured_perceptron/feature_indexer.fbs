@@ -43,6 +43,34 @@ enum FeatureIndexerHashFunction:ubyte {
   XXHASH3_32 = 2,
 }
 
+// A single slot in the static feature lookup cache.
+struct FeatureLookupCacheEntry {
+  fingerprint:uint32;
+  id:uint32;
+}
+
+// Optional fixed-size 2-way set-associative lookup cache for frequent
+// fingerprints.
+//
+// Invariants:
+// - `entries` consists of `num_buckets` contiguous 16-byte buckets of 2
+//   `FeatureLookupCacheEntry` slots (`entries.size() == 2 * num_buckets`),
+//   where `num_buckets` is a power of two (`1 <= num_buckets <= 2^26`).
+// - `hash_multiplier` must be non-zero.
+// - The bucket index for a 32-bit fingerprint `fp` is
+//   `((uint32_t)(fp * hash_multiplier)) >> (32 - log2(num_buckets))`
+//   (or `0` when `num_buckets == 1`), selecting slots `2 * bucket_idx` and
+//   `2 * bucket_idx + 1`.
+// - Unused slots have `fingerprint == 0` and `id == 0`.
+// - Non-empty slots (`fingerprint != 0`) store either a valid key index
+//   (`id < num_keys`) or `id == UINT32_MAX`
+//   (`IndexedFloatFeature::kInvalidIndex`) so repeated misses skip Elias-Fano.
+// - Fingerprint `0` is never cached and always falls through to Elias-Fano.
+table FeatureLookupCache {
+  entries:[FeatureLookupCacheEntry] (force_align: 16);
+  hash_multiplier:uint32 = 2654435761;  // 0x9E3779B1 (Fibonacci hashing)
+}
+
 // Stores feature keys (fingerprints) and their weights.
 table FeatureIndexerData {
   // Keys are 32-bit fingerprints.
@@ -54,4 +82,7 @@ table FeatureIndexerData {
   weights:FeatureWeightsData;
 
   hash_fn:FeatureIndexerHashFunction;
+
+  // Optional static lookup cache for frequent fingerprints.
+  lookup_cache:FeatureLookupCache;
 }

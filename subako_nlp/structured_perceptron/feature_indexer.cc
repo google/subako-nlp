@@ -16,12 +16,16 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "absl/functional/function_ref.h"
+#include "absl/numeric/bits.h"
 #include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
@@ -38,6 +42,8 @@ namespace subako_nlp {
 
 namespace {
 
+// Uncached `FeatureIndexer` implementation that resolves every fingerprint
+// directly via the Elias-Fano key decoder.
 class FeatureIndexerImpl final : public FeatureIndexer {
  public:
   explicit FeatureIndexerImpl(const FeatureIndexerData* feature_indexer_data)
@@ -46,10 +52,52 @@ class FeatureIndexerImpl final : public FeatureIndexer {
   // Returns IndexedFloatFeature::kInvalidIndex if the key is unknown.
   IndexedFloatFeature::IndexType idFromFingerprint(
       IndexedFloatFeature::IndexType fp) const override {
-    const auto idx = decoder_->LowerBound(fp);
-    if (idx < decoder_->size() && *decoder_->IteratorAt(idx) == fp) return idx;
-    return IndexedFloatFeature::kInvalidIndex;
+    return LookupDecoder(fp);
   }
+};
+
+// `FeatureIndexer` implementation fronted by a 2-way set-associative static
+// lookup cache. Each 16-byte bucket holds 2 `FeatureLookupCacheEntry` slots
+// selected by Fibonacci hashing (`(fp * hash_multiplier) >> shift`). Empty
+// slots use `fp == 0` as a sentinel, so `fp == 0` always bypasses the cache
+// and falls through to Elias-Fano.
+class CachedFeatureIndexerImpl final : public FeatureIndexer {
+ public:
+  explicit CachedFeatureIndexerImpl(
+      const FeatureIndexerData* feature_indexer_data)
+      : FeatureIndexer(feature_indexer_data) {
+    if (status().ok()) {
+      const FeatureLookupCache* lookup_cache =
+          this->feature_indexer_data()->lookup_cache();
+      const auto* entries = lookup_cache->entries();
+      const std::size_t num_buckets = entries->size() / 2;
+      cache_entries_ =
+          reinterpret_cast<const FeatureLookupCacheEntry*>(entries->Data());
+      cache_hash_multiplier_ = lookup_cache->hash_multiplier();
+      cache_hash_shift_ =
+          static_cast<std::uint8_t>(32 - absl::countr_zero(num_buckets));
+    }
+  }
+
+  IndexedFloatFeature::IndexType idFromFingerprint(
+      IndexedFloatFeature::IndexType fp) const override {
+    if (fp != 0) {
+      const std::uint32_t hashed = fp * cache_hash_multiplier_;
+      // Widen to uint64_t so shifting by 32 when num_buckets == 1 avoids UB.
+      const FeatureLookupCacheEntry* bucket =
+          cache_entries_ + (static_cast<std::size_t>(std::uint64_t{hashed} >>
+                                                     cache_hash_shift_) *
+                            2);
+      if (bucket[0].fingerprint() == fp) return bucket[0].id();
+      if (bucket[1].fingerprint() == fp) return bucket[1].id();
+    }
+    return LookupDecoder(fp);
+  }
+
+ private:
+  const FeatureLookupCacheEntry* cache_entries_ = nullptr;
+  std::uint32_t cache_hash_multiplier_ = 0;
+  std::uint8_t cache_hash_shift_ = 0;
 };
 
 }  // namespace
@@ -57,6 +105,10 @@ class FeatureIndexerImpl final : public FeatureIndexer {
 // static
 std::unique_ptr<FeatureIndexer> FeatureIndexer::New(
     const FeatureIndexerData* feature_indexer_data) {
+  if (feature_indexer_data != nullptr &&
+      feature_indexer_data->lookup_cache() != nullptr) {
+    return std::make_unique<CachedFeatureIndexerImpl>(feature_indexer_data);
+  }
   return std::make_unique<FeatureIndexerImpl>(feature_indexer_data);
 }
 
@@ -191,6 +243,20 @@ std::size_t QuantizedWeightsByteSize(const T* data) {
 
 }  // namespace
 
+absl::StatusOr<std::size_t> ValidateLookupCacheHeader(
+    const FeatureLookupCache& lookup_cache) {
+  const auto* entries = lookup_cache.entries();
+  RET_CHECK_NE(entries, nullptr);
+  const std::size_t num_entries = entries->size();
+  RET_CHECK_NE(lookup_cache.hash_multiplier(), 0u);
+  RET_CHECK_GT(num_entries, 0u);
+  RET_CHECK_EQ(num_entries % 2, 0u);
+  const std::size_t num_buckets = num_entries / 2;
+  RET_CHECK(absl::has_single_bit(num_buckets));
+  RET_CHECK_LE(num_buckets, kMaxLookupCacheBuckets);
+  return num_buckets;
+}
+
 absl::Status FeatureIndexer::Load(
     const FeatureIndexerData* feature_indexer_data) {
   feature_indexer_data_ = feature_indexer_data;
@@ -230,10 +296,40 @@ absl::Status FeatureIndexer::Load(
       return absl::InvalidArgumentError("weights_data type is NONE");
   }
 
+  if (const auto* lookup_cache = feature_indexer_data_->lookup_cache();
+      lookup_cache != nullptr) {
+    ABSL_ASSIGN_OR_RETURN(const std::size_t num_buckets,
+                          ValidateLookupCacheHeader(*lookup_cache));
+    const std::size_t num_entries = num_buckets * 2;
+    const auto* raw_entries = reinterpret_cast<const FeatureLookupCacheEntry*>(
+        lookup_cache->entries()->Data());
+    for (std::size_t i = 0; i < num_entries; ++i) {
+      const std::uint32_t fp = raw_entries[i].fingerprint();
+      const std::uint32_t id = raw_entries[i].id();
+      if (fp == 0) {
+        RET_CHECK_EQ(id, 0u);
+      } else {
+        RET_CHECK(id < num_keys || id == IndexedFloatFeature::kInvalidIndex);
+      }
+    }
+  }
+
   return absl::OkStatus();
 }
 
+std::size_t FeatureIndexer::lookup_cache_size() const {
+  if (!status_.ok() || feature_indexer_data_ == nullptr ||
+      feature_indexer_data_->lookup_cache() == nullptr ||
+      feature_indexer_data_->lookup_cache()->entries() == nullptr) {
+    return 0;
+  }
+  return feature_indexer_data_->lookup_cache()->entries()->size();
+}
+
 std::string FeatureIndexer::SizeDebugString() const {
+  if (!status_.ok()) {
+    return absl::StrCat("FeatureIndexer (error: ", status_.ToString(), ")");
+  }
   std::size_t total_value_bytes = 0;
   switch (feature_indexer_data_->weights_type()) {
     case FeatureWeightsData::FeatureWeightsFloats: {
@@ -258,12 +354,20 @@ std::string FeatureIndexer::SizeDebugString() const {
 
   const std::size_t num_keys = decoder_->size();
   const std::size_t total_key_bytes = feature_indexer_data_->keys()->size();
+  const std::size_t cache_entries = lookup_cache_size();
+  const std::size_t total_cache_bytes =
+      cache_entries * sizeof(FeatureLookupCacheEntry);
   constexpr double kMByte = 1024.0 * 1024.0;
   std::string result = absl::StrCat(
       "FeatureIndexer #features=", strings::SimpleItoaWithCommas(num_keys),
       " key=", total_key_bytes / kMByte, "M ",
-      "weights=", total_value_bytes / kMByte, "M ",
-      "total=", (total_value_bytes + total_key_bytes) / kMByte, "M.");
+      "weights=", total_value_bytes / kMByte, "M ");
+  if (cache_entries > 0) {
+    absl::StrAppend(&result, "cache=", total_cache_bytes / kMByte, "M ");
+  }
+  absl::StrAppend(
+      &result, "total=",
+      (total_value_bytes + total_key_bytes + total_cache_bytes) / kMByte, "M.");
   if (HasQuantizedWeights(*feature_indexer_data_)) {
     absl::StrAppend(&result, " Quantized as ",
                     feature_indexer_data_->weights_type() ==
@@ -295,38 +399,35 @@ std::size_t FeatureIndexer::GetNumWeights(const FeatureIndexerData& fi_data) {
 
 namespace {
 
+// Compact contiguous array of uncached `FeatureIndexerImpl` instances.
 class FeatureIndexersArrayImpl final : public FeatureIndexersArray {
   using Element = FeatureIndexerImpl;
 
  public:
-  FeatureIndexersArrayImpl(
-      std::size_t n,
-      absl::FunctionRef<const FeatureIndexerData*(std::size_t)> gen,
-      absl::Status* status)
+  FeatureIndexersArrayImpl(absl::Span<const FeatureIndexerData* const> datas,
+                           absl::Status& status)
       // We allocate the memory first and then use placement new because
       // `FeatureIndexerImpl` does not have a default constructor.
       : mem_(new (std::align_val_t(alignof(Element)))
-                 std::byte[n * sizeof(Element)]) {
-    *status = Init(n, gen);
+                 std::byte[datas.size() * sizeof(Element)]) {
+    status = Init(datas);
   }
 
-  ~FeatureIndexersArrayImpl() {
+  ~FeatureIndexersArrayImpl() override {
     while (n_--)
       reinterpret_cast<Element*>(&mem_[n_ * sizeof(Element)])->~Element();
     operator delete[](mem_, std::align_val_t(alignof(Element)));
   }
 
-  const FeatureIndexer& operator[](std::size_t i) const {
+  const FeatureIndexer& operator[](std::size_t i) const override {
     return *reinterpret_cast<Element*>(&mem_[i * sizeof(Element)]);
   }
 
  private:
-  absl::Status Init(
-      std::size_t n,
-      absl::FunctionRef<const FeatureIndexerData*(std::size_t)> gen) {
-    const std::size_t mem_size = n * sizeof(Element);
+  absl::Status Init(absl::Span<const FeatureIndexerData* const> datas) {
+    const std::size_t mem_size = datas.size() * sizeof(Element);
     for (std::size_t i = 0; i < mem_size; i += sizeof(Element)) {
-      ABSL_RETURN_IF_ERROR((new (&mem_[i]) Element(gen(n_++)))->status())
+      ABSL_RETURN_IF_ERROR((new (&mem_[i]) Element(datas[n_++]))->status())
           << " when constructing a feature indexer with index " << (n_ - 1);
     }
     return absl::OkStatus();
@@ -336,6 +437,22 @@ class FeatureIndexersArrayImpl final : public FeatureIndexersArray {
   std::byte* const mem_;
 };
 
+// Polymorphic array of `FeatureIndexer` instances used when at least one
+// element carries a static lookup cache.
+class VectorFeatureIndexersArrayImpl final : public FeatureIndexersArray {
+ public:
+  explicit VectorFeatureIndexersArrayImpl(
+      std::vector<std::unique_ptr<FeatureIndexer>> indexers)
+      : indexers_(std::move(indexers)) {}
+
+  const FeatureIndexer& operator[](std::size_t i) const override {
+    return *indexers_[i];
+  }
+
+ private:
+  std::vector<std::unique_ptr<FeatureIndexer>> indexers_;
+};
+
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<FeatureIndexersArray>>
@@ -343,10 +460,31 @@ FeatureIndexersArray::Make(
     std::size_t n,
     absl::FunctionRef<const FeatureIndexerData*(std::size_t)> gen) {
   if (n == 0) return nullptr;
-  absl::Status status;
-  auto result = std::make_unique<FeatureIndexersArrayImpl>(n, gen, &status);
-  ABSL_RETURN_IF_ERROR(status);
-  return result;
+  std::vector<const FeatureIndexerData*> datas;
+  datas.reserve(n);
+  bool any_cached = false;
+  for (std::size_t i = 0; i < n; ++i) {
+    const FeatureIndexerData* data = gen(i);
+    datas.push_back(data);
+    if (data != nullptr && data->lookup_cache() != nullptr) {
+      any_cached = true;
+    }
+  }
+  if (!any_cached) {
+    absl::Status status;
+    auto result = std::make_unique<FeatureIndexersArrayImpl>(datas, status);
+    ABSL_RETURN_IF_ERROR(status);
+    return result;
+  }
+  std::vector<std::unique_ptr<FeatureIndexer>> indexers;
+  indexers.reserve(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    auto fi = FeatureIndexer::New(datas[i]);
+    ABSL_RETURN_IF_ERROR(fi->status())
+        << " when constructing a feature indexer with index " << i;
+    indexers.push_back(std::move(fi));
+  }
+  return std::make_unique<VectorFeatureIndexersArrayImpl>(std::move(indexers));
 }
 
 }  // namespace subako_nlp

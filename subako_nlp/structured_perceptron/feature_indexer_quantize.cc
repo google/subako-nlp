@@ -86,7 +86,10 @@ absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
 QuantizeFeatureIndexerData(const FeatureIndexerData* data,
                            quantization::QuantizationType quantization_type,
                            flatbuffers::FlatBufferBuilder* fbb) {
+  RET_CHECK_NE(data, nullptr);
+  RET_CHECK_NE(fbb, nullptr);
   const auto fi = FeatureIndexer::New(data);
+  ABSL_RETURN_IF_ERROR(fi->status());
   FloatFeatureWeightVector weights;
   ABSL_RETURN_IF_ERROR(fi->ExportWeights(&weights));
 
@@ -96,12 +99,14 @@ QuantizeFeatureIndexerData(const FeatureIndexerData* data,
                                               &quantized_weights, &codebook));
   RET_CHECK_EQ(weights.size(), quantized_weights.size());
 
+  const auto fb_keys = CopyFeatureKeysData(*data, fbb);
   ABSL_ASSIGN_OR_RETURN(
       (auto [fb_weights_type, fb_weights]),
       BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
                                        codebook, fbb));
-  return CreateFeatureIndexerData(*fbb, CopyFeatureKeysData(*data, fbb),
-                                  fb_weights_type, fb_weights, data->hash_fn());
+  const auto fb_cache = CopyFeatureLookupCache(*data, *fbb);
+  return CreateFeatureIndexerData(*fbb, fb_keys, fb_weights_type, fb_weights,
+                                  data->hash_fn(), fb_cache);
 }
 
 }  // namespace subako_nlp

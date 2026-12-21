@@ -46,12 +46,17 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
  public:
   // `dic` and `weight_vector` are generally very large and should not be copied
   // by accident, so we restrict the arguments to rvalue references.
+  //
+  // `feature_counts`, when non-empty, must be parallel to `weight_vector`
+  // (`feature_counts[id]` holds the lookup frequency of feature `id`).
   static absl::StatusOr<std::unique_ptr<MutableFeatureWeights>> Make(
       absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType>&& dic,
       FloatFeatureWeightVector&& weight_vector,
-      FeatureIndexerHashFunction hash_fn) {
+      FeatureIndexerHashFunction hash_fn,
+      std::vector<std::uint32_t>&& feature_counts = {}) {
     auto result = std::make_unique<MutableFeatureWeights>(
-        std::move(dic), std::move(weight_vector), hash_fn);
+        std::move(dic), std::move(weight_vector), hash_fn,
+        std::move(feature_counts));
     ABSL_RETURN_IF_ERROR(result->status());
     return result;
   }
@@ -59,14 +64,22 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
   MutableFeatureWeights(
       absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType>&& dic,
       FloatFeatureWeightVector&& weight_vector,
-      FeatureIndexerHashFunction hash_fn)
+      FeatureIndexerHashFunction hash_fn,
+      std::vector<std::uint32_t>&& feature_counts = {})
       : BaseFeatureIndexer(hash_fn),
         dic_(std::move(dic)),
-        weight_vector_(std::move(weight_vector)) {
+        weight_vector_(std::move(weight_vector)),
+        feature_counts_(std::move(feature_counts)) {
     if (dic_.size() != weight_vector_.size()) {
       status_ = absl::StatusBuilder(absl::StatusCode::kInvalidArgument)
                 << "dic.size() != weight_vector.size() (" << dic_.size()
                 << " != " << weight_vector_.size() << ")";
+    } else if (!feature_counts_.empty() &&
+               feature_counts_.size() != weight_vector_.size()) {
+      status_ = absl::StatusBuilder(absl::StatusCode::kInvalidArgument)
+                << "feature_counts.size() != weight_vector.size() ("
+                << feature_counts_.size() << " != " << weight_vector_.size()
+                << ")";
     } else {
       status_ = absl::OkStatus();
     }
@@ -95,6 +108,12 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
 
   FloatFeatureWeightVector* mutable_weight_vector() { return &weight_vector_; }
 
+  // Returns lookup frequency counts indexed by feature ID, or an empty span if
+  // counts were not collected.
+  absl::Span<const std::uint32_t> feature_counts() const {
+    return feature_counts_;
+  }
+
   absl::Status ExportToVectors(std::vector<uint32_t>& out_keys,
                                FloatFeatureWeightVector& out_weights) const {
     ABSL_RETURN_IF_ERROR(status());
@@ -104,22 +123,35 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
 
   // Builds `FeatureIndexerData` (for use with `FeatureIndexer`).
   //
-  // If `debug_features` are given, they will be re-ordered as per the final
-  // save order.
-  //
-  // `DebugFeature` can be any moveable type.
-  template <typename DebugFeature = std::string>
+  // If `lookup_cache_options.max_entries > 0` and `feature_counts_` contains
+  // at least one positive count for a non-zero fingerprint, populates a static
+  // 2-way lookup cache from the collected lookup frequencies.
   absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
       flatbuffers::FlatBufferBuilder* fbb,
-      std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features_opt =
-          nullptr) const {
+      FeatureLookupCacheOptions lookup_cache_options = {}) const {
     ABSL_RETURN_IF_ERROR(status());
-    return BuildFeatureIndexerData(dic_, weight_vector_, hash_fn_, fbb,
-                                   debug_features_opt);
+    return BuildFeatureIndexerData<std::string>(
+        dic_, weight_vector_, hash_fn_, fbb, /*debug_features_opt=*/nullptr,
+        feature_counts_, lookup_cache_options);
   }
 
+  // Overload that also prunes and re-orders `debug_features` to match the
+  // exported key order. `DebugFeature` can be any moveable type.
+  template <typename DebugFeature>
+  absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
+      flatbuffers::FlatBufferBuilder* fbb,
+      std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features,
+      FeatureLookupCacheOptions lookup_cache_options = {}) const {
+    ABSL_RETURN_IF_ERROR(status());
+    return BuildFeatureIndexerData(dic_, weight_vector_, hash_fn_, fbb,
+                                   debug_features, feature_counts_,
+                                   lookup_cache_options);
+  }
+
+ private:
   const absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType> dic_;
   FloatFeatureWeightVector weight_vector_;
+  std::vector<std::uint32_t> feature_counts_;
 
   absl::Status status_;
 };

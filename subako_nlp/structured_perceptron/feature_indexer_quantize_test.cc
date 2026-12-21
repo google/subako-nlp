@@ -14,13 +14,17 @@
 
 #include "subako_nlp/structured_perceptron/feature_indexer_quantize.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <random>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
+#include "flatbuffers/buffer.h"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "gloop/util/task/status_matchers.h"
 #include "gmock/gmock.h"
@@ -29,6 +33,7 @@
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.lite.fbs.h"
+#include "subako_nlp/structured_perceptron/feature_indexer_build.h"
 #include "subako_nlp/structured_perceptron/mutable_feature_indexer.h"
 #include "subako_nlp/structured_perceptron/trainer/quantize_weights.h"
 
@@ -148,6 +153,92 @@ TEST(FeatureIndexerQuantizeTest, BasicTest) {
                 fv[0].value * wv[fv[0].index] + fv[1].value * wv[fv[1].index] +
                     fv[2].value * wv[fv[2].index],
                 0.1);
+  }
+}
+
+TEST(FeatureIndexerQuantizeTest, PreservesLookupCache) {
+  // FIXED16 quantization requires at least 2^16 distinct weights.
+  constexpr std::uint32_t kNumKeys = 70000;
+  std::vector<std::uint32_t> keys;
+  keys.reserve(kNumKeys);
+  FloatFeatureWeightVector weights;
+  weights.reserve(kNumKeys);
+  absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType> dic;
+  dic.reserve(kNumKeys + 1);
+  std::vector<std::uint32_t> counts;
+  counts.reserve(kNumKeys + 1);
+  for (std::uint32_t i = 1; i <= kNumKeys; ++i) {
+    const std::uint32_t fp = i * 17;
+    keys.push_back(fp);
+    weights.push_back(static_cast<float>(i) * 0.001f - 35.0f);
+    dic.emplace(fp, static_cast<IndexedFloatFeature::IndexType>(counts.size()));
+    counts.push_back(i <= 200 ? 201 - i : 0);
+  }
+  // Absent hot key.
+  dic.emplace(9999999u,
+              static_cast<IndexedFloatFeature::IndexType>(counts.size()));
+  counts.push_back(500);
+
+  flatbuffers::FlatBufferBuilder cached_fbb;
+  FeatureLookupCacheOptions options;
+  options.max_entries = 64;
+  options.hash_multiplier = 0x13579BDFu;
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const auto fb_cache,
+      BuildFeatureLookupCache(dic, counts, keys, options, cached_fbb));
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const auto cached_offset,
+      BuildFeatureIndexerDataFromVectors(keys, weights,
+                                         FeatureIndexerHashFunction::XXHASH32,
+                                         &cached_fbb, fb_cache));
+  cached_fbb.Finish(cached_offset);
+  const auto* cached_data =
+      flatbuffers::GetRoot<FeatureIndexerData>(cached_fbb.GetBufferPointer());
+  ASSERT_NE(cached_data->lookup_cache(), nullptr);
+
+  for (const auto qtype : {quantization::QuantizationType::FIXED8,
+                           quantization::QuantizationType::FIXED16}) {
+    flatbuffers::FlatBufferBuilder q_fbb;
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const auto q_offset,
+        QuantizeFeatureIndexerData(cached_data, qtype, &q_fbb));
+    q_fbb.Finish(q_offset);
+    const auto* q_data =
+        flatbuffers::GetRoot<FeatureIndexerData>(q_fbb.GetBufferPointer());
+
+    EXPECT_EQ(q_data->weights_type(),
+              qtype == quantization::QuantizationType::FIXED8
+                  ? FeatureWeightsData::FeatureWeightsQuantizedFixed8
+                  : FeatureWeightsData::FeatureWeightsQuantizedFixed16);
+    ASSERT_NE(q_data->lookup_cache(), nullptr);
+    EXPECT_EQ(q_data->lookup_cache()->hash_multiplier(), 0x13579BDFu);
+    ASSERT_EQ(q_data->lookup_cache()->entries()->size(), 64u);
+    EXPECT_GE(q_fbb.GetBufferMinAlignment(), 16u);
+    EXPECT_EQ(
+        (q_data->lookup_cache()->entries()->Data() - q_fbb.GetBufferPointer()) %
+            16,
+        0);
+    for (std::size_t i = 0; i < 64u; ++i) {
+      EXPECT_EQ(q_data->lookup_cache()->entries()->Get(i)->fingerprint(),
+                cached_data->lookup_cache()->entries()->Get(i)->fingerprint());
+      EXPECT_EQ(q_data->lookup_cache()->entries()->Get(i)->id(),
+                cached_data->lookup_cache()->entries()->Get(i)->id());
+    }
+
+    const auto fi = FeatureIndexer::New(q_data);
+    ABSL_ASSERT_OK(fi->status());
+    EXPECT_TRUE(fi->IsQuantized());
+    EXPECT_EQ(fi->lookup_cache_size(), 64u);
+    const float max_err =
+        qtype == quantization::QuantizationType::FIXED8 ? 0.5f : 0.01f;
+    for (std::size_t i = 0; i < 300; ++i) {
+      EXPECT_EQ(fi->idFromFingerprint(keys[i]), i);
+      EXPECT_NEAR(fi->GetWeight(i), weights[i], max_err);
+    }
+    EXPECT_EQ(fi->idFromFingerprint(keys.back()), kNumKeys - 1);
+    EXPECT_NEAR(fi->GetWeight(kNumKeys - 1), weights.back(), max_err);
+    EXPECT_EQ(fi->idFromFingerprint(9999999u),
+              IndexedFloatFeature::kInvalidIndex);
   }
 }
 
