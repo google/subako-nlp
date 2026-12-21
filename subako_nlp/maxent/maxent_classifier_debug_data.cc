@@ -362,21 +362,24 @@ MaxEntClassifierDebugDataEncoder::Build(
         fv_data.huffman_code().size());
   }
 
+  const auto fb_features = fbb.CreateVector(
+      reinterpret_cast<const std::uint8_t*>(features_data.data()),
+      features_data.size());
+  const auto fb_model_offsets = EncodeOffsets(fbb, model_offsets);
+  const auto fb_feature_offsets = EncodeOffsets(fbb, feature_offsets);
+  const auto fb_feature_types = fbb.CreateVectorOfStrings(feature_types);
+  const auto fb_feature_cache = fbb.CreateString(fv_data.feature_cache_data());
   const auto fb_debug_data = CreateMaxEntClassifierDebugData(
-      fbb,
-      fbb.CreateVector(
-          reinterpret_cast<const std::uint8_t*>(features_data.data()),
-          features_data.size()),
-      EncodeOffsets(fbb, model_offsets), EncodeOffsets(fbb, feature_offsets),
-      fbb.CreateVectorOfStrings(feature_types),
-      fbb.CreateString(fv_data.feature_cache_data()), fb_huffman_code);
+      fbb, fb_features, fb_model_offsets, fb_feature_offsets, fb_feature_types,
+      fb_feature_cache, fb_huffman_code);
   fbb.Finish(fb_debug_data);
 
-  return CreateMaxEntClassifierModelAndDebugData(
-      model_with_debug_fbb,
-      CreateVectorFromFlatBufferBuilder(*classifier_fbb_,
-                                        &model_with_debug_fbb),
-      CreateVectorFromFlatBufferBuilder(fbb, &model_with_debug_fbb));
+  const auto fb_classifier = CreateVectorFromFlatBufferBuilder(
+      *classifier_fbb_, &model_with_debug_fbb);
+  const auto fb_debug =
+      CreateVectorFromFlatBufferBuilder(fbb, &model_with_debug_fbb);
+  return CreateMaxEntClassifierModelAndDebugData(model_with_debug_fbb,
+                                                 fb_classifier, fb_debug);
 }
 
 }  // namespace subako_nlp

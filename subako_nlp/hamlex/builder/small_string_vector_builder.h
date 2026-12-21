@@ -50,11 +50,11 @@ class SmallStringVectorData {
 
   flatbuffers::Offset<SmallStringVectorFb> ToFlatBuffer(
       flatbuffers::FlatBufferBuilder& fbb) const {
-    return CreateSmallStringVectorFb(
-        fbb, fbb.CreateVector(offsets_.data(), offsets_.size()),
-        fbb.CreateVector(reinterpret_cast<const std::uint8_t*>(
-                             concatenated_elements_.data()),
-                         concatenated_elements_.size()));
+    const auto offsets = fbb.CreateVector(offsets_.data(), offsets_.size());
+    const auto elements = fbb.CreateVector(
+        reinterpret_cast<const std::uint8_t*>(concatenated_elements_.data()),
+        concatenated_elements_.size());
+    return CreateSmallStringVectorFb(fbb, offsets, elements);
   }
 
  private:

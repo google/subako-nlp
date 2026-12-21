@@ -69,13 +69,13 @@ TEST(CopyFeatureIndexerDataTest, FloatWeights) {
   const std::vector<IndexedFloatFeature::IndexType> keys{1, 2, 3};
   const std::vector<float> weights{0.1f, 0.2f, 0.3f};
   flatbuffers::FlatBufferBuilder fbb_a;
+  const auto fb_keys = BuildFeatureKeysData(keys, &fbb_a);
+  const auto fb_weights =
+      CreateFeatureWeightsFloats(fbb_a, fbb_a.CreateVector(weights)).Union();
   const auto& a = *flatbuffers::GetTemporaryPointer(
       fbb_a, CreateFeatureIndexerData(
-                 fbb_a, BuildFeatureKeysData(keys, &fbb_a),
-                 FeatureWeightsData::FeatureWeightsFloats,
-                 CreateFeatureWeightsFloats(fbb_a, fbb_a.CreateVector(weights))
-                     .Union(),
-                 FeatureIndexerHashFunction::XXHASH32));
+                 fbb_a, fb_keys, FeatureWeightsData::FeatureWeightsFloats,
+                 fb_weights, FeatureIndexerHashFunction::XXHASH32));
 
   flatbuffers::FlatBufferBuilder fbb_b;
   const auto& b = *flatbuffers::GetTemporaryPointer(

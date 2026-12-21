@@ -178,10 +178,11 @@ absl::StatusOr<MaxEntTrainAndEvaluateResult> FinishTrainMaxEntClassifier(
       classes.push_back(fbb.CreateSharedString(str.data(), str.size()));
     }
 
-    models.emplace_back();
-    models.back() = CreateMaxEntClassifierModelData(
-        fbb, fbb.CreateVector(classes),
-        CopyFeatureIndexerData(res.features_and_weights(), &fbb));
+    const auto fb_classes = fbb.CreateVector(classes);
+    const auto fb_features =
+        CopyFeatureIndexerData(res.features_and_weights(), &fbb);
+    models.push_back(
+        CreateMaxEntClassifierModelData(fbb, fb_classes, fb_features));
   }
   std::vector<flatbuffers::Offset<MaxEntClassifierModelData>> ordered_models(
       models.size());
