@@ -31,6 +31,12 @@ namespace subako_nlp {
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
 QuantizeFeatureIndexerData(const FeatureIndexerData* data,
                            quantization::QuantizationType quantization_type,
+                           flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
+QuantizeFeatureIndexerData(const FeatureIndexerData* data,
+                           quantization::QuantizationType quantization_type,
                            flatbuffers::FlatBufferBuilder* fbb);
 
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
@@ -39,8 +45,24 @@ BuildQuantizedFeatureIndexerData(
     quantization::QuantizationType quantization_type,
     absl::Span<const uint32_t> quantized_weights,
     const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
+    flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
+BuildQuantizedFeatureIndexerData(
+    const std::vector<uint32_t>& keys,
+    quantization::QuantizationType quantization_type,
+    absl::Span<const uint32_t> quantized_weights,
+    const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
     flatbuffers::FlatBufferBuilder* fbb);
 
+absl::StatusOr<std::pair<FeatureWeightsData, flatbuffers::Offset<void>>>
+BuildQuantizedFeatureWeightsData(
+    quantization::QuantizationType quantization_type,
+    absl::Span<const uint32_t> quantized_weights,
+    const std::vector<float>& codebook, flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
 absl::StatusOr<std::pair<FeatureWeightsData, flatbuffers::Offset<void>>>
 BuildQuantizedFeatureWeightsData(
     quantization::QuantizationType quantization_type,

@@ -38,33 +38,59 @@ absl::StatusOr<std::pair<FeatureWeightsData, flatbuffers::Offset<void>>>
 BuildQuantizedFeatureWeightsData(
     quantization::QuantizationType quantization_type,
     absl::Span<const uint32_t> quantized_weights,
-    const std::vector<float>& codebook, flatbuffers::FlatBufferBuilder* fbb) {
-  const auto fb_codebook = fbb->CreateVector(codebook);
+    const std::vector<float>& codebook, flatbuffers::FlatBufferBuilder& fbb) {
+  const auto fb_codebook = fbb.CreateVector(codebook);
   if (quantization_type == quantization::QuantizationType::FIXED8) {
     RET_CHECK_LE(codebook.size(), 1u << 8);
-    const auto fb_weights_index = fbb->CreateVector<std::uint8_t>(
+    const auto fb_weights_index = fbb.CreateVector<std::uint8_t>(
         quantized_weights.size(),
         [&, quantized_weights](std::size_t i) -> std::uint8_t {
           return quantized_weights[i];
         });
     return std::make_pair(
         FeatureWeightsData::FeatureWeightsQuantizedFixed8,
-        CreateFeatureWeightsQuantizedFixed8(*fbb, fb_codebook, fb_weights_index)
+        CreateFeatureWeightsQuantizedFixed8(fbb, fb_codebook, fb_weights_index)
             .Union());
   }
   if (quantization_type == quantization::QuantizationType::FIXED16) {
     RET_CHECK_LE(codebook.size(), 1u << 16);
-    const auto fb_weights_index = fbb->CreateVector<std::uint16_t>(
+    const auto fb_weights_index = fbb.CreateVector<std::uint16_t>(
         quantized_weights.size(),
         [&, quantized_weights](std::size_t i) -> std::uint16_t {
           return quantized_weights[i];
         });
-    return std::make_pair(FeatureWeightsData::FeatureWeightsQuantizedFixed16,
-                          CreateFeatureWeightsQuantizedFixed16(
-                              *fbb, fb_codebook, fb_weights_index)
-                              .Union());
+    return std::make_pair(
+        FeatureWeightsData::FeatureWeightsQuantizedFixed16,
+        CreateFeatureWeightsQuantizedFixed16(fbb, fb_codebook, fb_weights_index)
+            .Union());
   }
   return absl::InvalidArgumentError("Invalid quantization type");
+}
+
+absl::StatusOr<std::pair<FeatureWeightsData, flatbuffers::Offset<void>>>
+BuildQuantizedFeatureWeightsData(
+    quantization::QuantizationType quantization_type,
+    absl::Span<const uint32_t> quantized_weights,
+    const std::vector<float>& codebook, flatbuffers::FlatBufferBuilder* fbb) {
+  RET_CHECK_NE(fbb, nullptr);
+  return BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
+                                          codebook, *fbb);
+}
+
+absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
+BuildQuantizedFeatureIndexerData(
+    const std::vector<uint32_t>& keys,
+    quantization::QuantizationType quantization_type,
+    absl::Span<const uint32_t> quantized_weights,
+    const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
+    flatbuffers::FlatBufferBuilder& fbb) {
+  ABSL_ASSIGN_OR_RETURN(
+      (auto [fb_weights_type, fb_weights]),
+      BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
+                                       codebook, fbb));
+  const auto fb_keys = BuildFeatureKeysData(keys, fbb);
+  return CreateFeatureIndexerData(fbb, fb_keys, fb_weights_type, fb_weights,
+                                  hash_fn);
 }
 
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
@@ -74,20 +100,16 @@ BuildQuantizedFeatureIndexerData(
     absl::Span<const uint32_t> quantized_weights,
     const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
     flatbuffers::FlatBufferBuilder* fbb) {
-  ABSL_ASSIGN_OR_RETURN(
-      (auto [fb_weights_type, fb_weights]),
-      BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
-                                       codebook, fbb));
-  return CreateFeatureIndexerData(*fbb, BuildFeatureKeysData(keys, fbb),
-                                  fb_weights_type, fb_weights, hash_fn);
+  RET_CHECK_NE(fbb, nullptr);
+  return BuildQuantizedFeatureIndexerData(
+      keys, quantization_type, quantized_weights, codebook, hash_fn, *fbb);
 }
 
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
 QuantizeFeatureIndexerData(const FeatureIndexerData* data,
                            quantization::QuantizationType quantization_type,
-                           flatbuffers::FlatBufferBuilder* fbb) {
+                           flatbuffers::FlatBufferBuilder& fbb) {
   RET_CHECK_NE(data, nullptr);
-  RET_CHECK_NE(fbb, nullptr);
   const auto fi = FeatureIndexer::New(data);
   ABSL_RETURN_IF_ERROR(fi->status());
   FloatFeatureWeightVector weights;
@@ -104,9 +126,17 @@ QuantizeFeatureIndexerData(const FeatureIndexerData* data,
       (auto [fb_weights_type, fb_weights]),
       BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
                                        codebook, fbb));
-  const auto fb_cache = CopyFeatureLookupCache(*data, *fbb);
-  return CreateFeatureIndexerData(*fbb, fb_keys, fb_weights_type, fb_weights,
+  const auto fb_cache = CopyFeatureLookupCache(*data, fbb);
+  return CreateFeatureIndexerData(fbb, fb_keys, fb_weights_type, fb_weights,
                                   data->hash_fn(), fb_cache);
+}
+
+absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
+QuantizeFeatureIndexerData(const FeatureIndexerData* data,
+                           quantization::QuantizationType quantization_type,
+                           flatbuffers::FlatBufferBuilder* fbb) {
+  RET_CHECK_NE(fbb, nullptr);
+  return QuantizeFeatureIndexerData(data, quantization_type, *fbb);
 }
 
 }  // namespace subako_nlp

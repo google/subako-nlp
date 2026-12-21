@@ -75,7 +75,7 @@ TEST(ConcurrentFeatureCollectorTest, ZeroLookupsToMutableFeatureWeights) {
         const auto seed_offset,
         BuildFeatureIndexerDataFromVectors(
             {10u, 20u}, FloatFeatureWeightVector{{1.0f, 2.0f}},
-            FeatureIndexerHashFunction::XXHASH32, &seed_fbb));
+            FeatureIndexerHashFunction::XXHASH32, seed_fbb));
     seed_fbb.Finish(seed_offset);
     ConcurrentFeatureCollector seeded_collector(
         flatbuffers::GetRoot<FeatureIndexerData>(seed_fbb.GetBufferPointer()));
@@ -94,7 +94,7 @@ TEST(ConcurrentFeatureCollectorTest, LoadRejectsDuplicateKeys) {
       const auto dup_offset,
       BuildFeatureIndexerDataFromVectors(
           {10u, 10u}, FloatFeatureWeightVector{{1.0f, 2.0f}},
-          FeatureIndexerHashFunction::XXHASH32, &dup_fbb));
+          FeatureIndexerHashFunction::XXHASH32, dup_fbb));
   dup_fbb.Finish(dup_offset);
 
   ConcurrentFeatureCollector collector(
@@ -305,7 +305,7 @@ TEST(ConcurrentFeatureCollectorTest, ConcurrentCountsAcrossDicAndNewFeatures) {
       const auto seed_offset,
       BuildFeatureIndexerDataFromVectors(
           {10u, 20u}, FloatFeatureWeightVector{{1.0f, 2.0f}},
-          FeatureIndexerHashFunction::XXHASH32, &seed_fbb));
+          FeatureIndexerHashFunction::XXHASH32, seed_fbb));
   seed_fbb.Finish(seed_offset);
   const auto* seed_data =
       flatbuffers::GetRoot<FeatureIndexerData>(seed_fbb.GetBufferPointer());
@@ -362,7 +362,7 @@ TEST(ConcurrentFeatureCollectorTest, ConcurrentCountsAcrossDicAndNewFeatures) {
   flatbuffers::FlatBufferBuilder saved_fbb;
   ABSL_ASSERT_OK_AND_ASSIGN(
       const auto saved_offset,
-      weights->Save(&saved_fbb, FeatureLookupCacheOptions{.max_entries = 2}));
+      weights->Save(saved_fbb, FeatureLookupCacheOptions{.max_entries = 2}));
   saved_fbb.Finish(saved_offset);
   const auto* saved_data =
       flatbuffers::GetRoot<FeatureIndexerData>(saved_fbb.GetBufferPointer());

@@ -63,18 +63,35 @@ absl::Status ValidateLookupCacheOptions(
 
 flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> BuildFeatureKeysData(
     const std::vector<IndexedFloatFeature::IndexType>& keys,
+    flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> BuildFeatureKeysData(
+    const std::vector<IndexedFloatFeature::IndexType>& keys,
     flatbuffers::FlatBufferBuilder* fbb);
 
 // Copies the given `FeatureIndexerData` (including `lookup_cache` if present)
 // to the given `FlatBufferBuilder`.
 flatbuffers::Offset<FeatureIndexerData> CopyFeatureIndexerData(
+    const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+flatbuffers::Offset<FeatureIndexerData> CopyFeatureIndexerData(
     const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder* fbb);
 
 // Copies data.keys().
 flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> CopyFeatureKeysData(
+    const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+flatbuffers::Offset<flatbuffers::Vector<std::uint8_t>> CopyFeatureKeysData(
     const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder* fbb);
 
 // Copies data.weights().
+flatbuffers::Offset<void> CopyFeatureWeightsData(
+    const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder& fbb);
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
 flatbuffers::Offset<void> CopyFeatureWeightsData(
     const FeatureIndexerData& data, flatbuffers::FlatBufferBuilder* fbb);
 
@@ -163,6 +180,13 @@ absl::Status FeatureIndexMapToVectors(
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
 BuildFeatureIndexerDataFromVectors(
     const std::vector<uint32_t>& keys, const FloatFeatureWeightVector& weights,
+    FeatureIndexerHashFunction hash_fn, flatbuffers::FlatBufferBuilder& fbb,
+    flatbuffers::Offset<FeatureLookupCache> lookup_cache = {0});
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
+BuildFeatureIndexerDataFromVectors(
+    const std::vector<uint32_t>& keys, const FloatFeatureWeightVector& weights,
     FeatureIndexerHashFunction hash_fn, flatbuffers::FlatBufferBuilder* fbb,
     flatbuffers::Offset<FeatureLookupCache> lookup_cache = {0});
 
@@ -183,12 +207,11 @@ absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> BuildFeatureIndexerData(
     const absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType>&
         dic,
     const FloatFeatureWeightVector& weight_vector,
-    FeatureIndexerHashFunction hash_fn, flatbuffers::FlatBufferBuilder* fbb,
+    FeatureIndexerHashFunction hash_fn, flatbuffers::FlatBufferBuilder& fbb,
     std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features_opt =
         nullptr,
     absl::Span<const std::uint32_t> feature_counts = {},
     FeatureLookupCacheOptions lookup_cache_options = {}) {
-  RET_CHECK_NE(fbb, nullptr);
   ABSL_RETURN_IF_ERROR(ValidateLookupCacheOptions(lookup_cache_options));
   std::vector<uint32_t> keys;
   FloatFeatureWeightVector weights;
@@ -198,10 +221,27 @@ absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> BuildFeatureIndexerData(
   if (lookup_cache_options.max_entries > 0 && !feature_counts.empty()) {
     ABSL_ASSIGN_OR_RETURN(fb_cache,
                           BuildFeatureLookupCache(dic, feature_counts, keys,
-                                                  lookup_cache_options, *fbb));
+                                                  lookup_cache_options, fbb));
   }
   return BuildFeatureIndexerDataFromVectors(keys, weights, hash_fn, fbb,
                                             fb_cache);
+}
+
+// TODO: Remove once callers migrate to FlatBufferBuilder&.
+template <typename DebugFeature = std::string>
+absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> BuildFeatureIndexerData(
+    const absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType>&
+        dic,
+    const FloatFeatureWeightVector& weight_vector,
+    FeatureIndexerHashFunction hash_fn, flatbuffers::FlatBufferBuilder* fbb,
+    std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features_opt =
+        nullptr,
+    absl::Span<const std::uint32_t> feature_counts = {},
+    FeatureLookupCacheOptions lookup_cache_options = {}) {
+  RET_CHECK_NE(fbb, nullptr);
+  return BuildFeatureIndexerData<DebugFeature>(
+      dic, weight_vector, hash_fn, *fbb, debug_features_opt, feature_counts,
+      lookup_cache_options);
 }
 
 absl::Status LoadFeatureIndexerData(

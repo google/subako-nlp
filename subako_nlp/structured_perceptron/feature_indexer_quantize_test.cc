@@ -70,7 +70,7 @@ TEST(FeatureIndexerQuantizeTest, BasicTest) {
         (*wv)[id] = weights[i];
       }
       ABSL_ASSERT_OK_AND_ASSIGN(const auto fi_data_offset,
-                                mut_feature_indexer.Save(&fbb_non_quantized));
+                                mut_feature_indexer.Save(fbb_non_quantized));
       fi_data =
           flatbuffers::GetTemporaryPointer(fbb_non_quantized, fi_data_offset);
     }
@@ -101,14 +101,14 @@ TEST(FeatureIndexerQuantizeTest, BasicTest) {
       ABSL_ASSERT_OK_AND_ASSIGN(
           const auto offset,
           QuantizeFeatureIndexerData(
-              fi_data, quantization::QuantizationType::FIXED8, &fbb_q8));
+              fi_data, quantization::QuantizationType::FIXED8, fbb_q8));
       fi_data_q8 = flatbuffers::GetTemporaryPointer(fbb_q8, offset);
     }
     {
       ABSL_ASSERT_OK_AND_ASSIGN(
           const auto offset,
           QuantizeFeatureIndexerData(
-              fi_data, quantization::QuantizationType::FIXED16, &fbb_q16));
+              fi_data, quantization::QuantizationType::FIXED16, fbb_q16));
       fi_data_q16 = flatbuffers::GetTemporaryPointer(fbb_q16, offset);
     }
   }
@@ -190,7 +190,7 @@ TEST(FeatureIndexerQuantizeTest, PreservesLookupCache) {
       const auto cached_offset,
       BuildFeatureIndexerDataFromVectors(keys, weights,
                                          FeatureIndexerHashFunction::XXHASH32,
-                                         &cached_fbb, fb_cache));
+                                         cached_fbb, fb_cache));
   cached_fbb.Finish(cached_offset);
   const auto* cached_data =
       flatbuffers::GetRoot<FeatureIndexerData>(cached_fbb.GetBufferPointer());
@@ -201,7 +201,7 @@ TEST(FeatureIndexerQuantizeTest, PreservesLookupCache) {
     flatbuffers::FlatBufferBuilder q_fbb;
     ABSL_ASSERT_OK_AND_ASSIGN(
         const auto q_offset,
-        QuantizeFeatureIndexerData(cached_data, qtype, &q_fbb));
+        QuantizeFeatureIndexerData(cached_data, qtype, q_fbb));
     q_fbb.Finish(q_offset);
     const auto* q_data =
         flatbuffers::GetRoot<FeatureIndexerData>(q_fbb.GetBufferPointer());
@@ -240,6 +240,69 @@ TEST(FeatureIndexerQuantizeTest, PreservesLookupCache) {
     EXPECT_EQ(fi->idFromFingerprint(9999999u),
               IndexedFloatFeature::kInvalidIndex);
   }
+}
+
+// TODO: Remove once FlatBufferBuilder* overloads are removed.
+TEST(FeatureIndexerQuantizeTest, PointerOverloadsForwardAndRejectNull) {
+  constexpr int kNumFeatures = 256;
+  MutableFeatureIndexer mfi{FeatureIndexerHashFunction::XXHASH32};
+  for (int i = 0; i < kNumFeatures; ++i) {
+    (*mfi.mutable_weight_vector())[mfi.id(absl::StrCat("k", i))] =
+        static_cast<float>(i + 1);
+  }
+  flatbuffers::FlatBufferBuilder* const null_fbb = nullptr;
+
+  EXPECT_THAT(mfi.Save(null_fbb), ::testing::Not(::absl_testing::IsOk()));
+  flatbuffers::FlatBufferBuilder fbb;
+  ABSL_ASSERT_OK_AND_ASSIGN(const auto offset, mfi.Save(&fbb));
+  fbb.Finish(offset);
+  const auto* fi_data =
+      flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+
+  const std::vector<std::uint32_t> keys{10, 20};
+  const std::vector<std::uint32_t> qweights{0, 1};
+  std::vector<float> codebook(kNumFeatures, 0.0f);
+  codebook[0] = 1.0f;
+  codebook[1] = 2.0f;
+  EXPECT_THAT(QuantizeFeatureIndexerData(
+                  fi_data, quantization::QuantizationType::FIXED8, null_fbb),
+              ::testing::Not(::absl_testing::IsOk()));
+  EXPECT_THAT(BuildQuantizedFeatureIndexerData(
+                  keys, quantization::QuantizationType::FIXED8, qweights,
+                  codebook, FeatureIndexerHashFunction::XXHASH32, null_fbb),
+              ::testing::Not(::absl_testing::IsOk()));
+  EXPECT_THAT(
+      BuildQuantizedFeatureWeightsData(quantization::QuantizationType::FIXED8,
+                                       qweights, codebook, null_fbb),
+      ::testing::Not(::absl_testing::IsOk()));
+
+  flatbuffers::FlatBufferBuilder q_fbb;
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const auto q_offset,
+      BuildQuantizedFeatureIndexerData(
+          keys, quantization::QuantizationType::FIXED8, qweights, codebook,
+          FeatureIndexerHashFunction::XXHASH32, &q_fbb));
+  q_fbb.Finish(q_offset);
+  const auto q_fi = FeatureIndexer::New(
+      flatbuffers::GetRoot<FeatureIndexerData>(q_fbb.GetBufferPointer()));
+  ABSL_ASSERT_OK(q_fi->status());
+  EXPECT_EQ(q_fi->size(), 2u);
+
+  flatbuffers::FlatBufferBuilder quant_fbb;
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const auto quant_offset,
+      QuantizeFeatureIndexerData(
+          fi_data, quantization::QuantizationType::FIXED8, &quant_fbb));
+  quant_fbb.Finish(quant_offset);
+  const auto quant_fi = FeatureIndexer::New(
+      flatbuffers::GetRoot<FeatureIndexerData>(quant_fbb.GetBufferPointer()));
+  ABSL_ASSERT_OK(quant_fi->status());
+  EXPECT_EQ(quant_fi->size(), kNumFeatures);
+
+  flatbuffers::FlatBufferBuilder weights_fbb;
+  ABSL_ASSERT_OK(
+      BuildQuantizedFeatureWeightsData(quantization::QuantizationType::FIXED8,
+                                       qweights, codebook, &weights_fbb));
 }
 
 }  // namespace

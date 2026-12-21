@@ -56,7 +56,7 @@ TEST(BuildFeatureIndexerDataTest, DebugFeatures) {
   ABSL_ASSERT_OK_AND_ASSIGN(
       const auto fi_data_offset,
       BuildFeatureIndexerData(dic, weights,
-                              FeatureIndexerHashFunction::XXHASH32, &fbb,
+                              FeatureIndexerHashFunction::XXHASH32, fbb,
                               &debug_features));
   EXPECT_THAT(debug_features,
               UnorderedElementsAreArray(expected_debug_features));
@@ -69,7 +69,7 @@ TEST(CopyFeatureIndexerDataTest, FloatWeights) {
   const std::vector<IndexedFloatFeature::IndexType> keys{1, 2, 3};
   const std::vector<float> weights{0.1f, 0.2f, 0.3f};
   flatbuffers::FlatBufferBuilder fbb_a;
-  const auto fb_keys = BuildFeatureKeysData(keys, &fbb_a);
+  const auto fb_keys = BuildFeatureKeysData(keys, fbb_a);
   const auto fb_weights =
       CreateFeatureWeightsFloats(fbb_a, fbb_a.CreateVector(weights)).Union();
   const auto& a = *flatbuffers::GetTemporaryPointer(
@@ -79,7 +79,7 @@ TEST(CopyFeatureIndexerDataTest, FloatWeights) {
 
   flatbuffers::FlatBufferBuilder fbb_b;
   const auto& b = *flatbuffers::GetTemporaryPointer(
-      fbb_b, CopyFeatureIndexerData(a, &fbb_b));
+      fbb_b, CopyFeatureIndexerData(a, fbb_b));
 
   ASSERT_EQ(b.weights_type(), a.weights_type());
   const auto& b_weights = *b.weights_as_FeatureWeightsFloats()->weights();
@@ -116,7 +116,7 @@ TEST(BuildFeatureLookupCacheTest, PriorityTieBreakingSlot0AndAbsentEntries) {
       const auto cached_offset,
       BuildFeatureIndexerDataFromVectors(sorted_keys, weights,
                                          FeatureIndexerHashFunction::XXHASH32,
-                                         &fbb, fb_cache));
+                                         fbb, fb_cache));
   fbb.Finish(cached_offset);
   const auto* cached_data =
       flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
@@ -202,7 +202,7 @@ TEST(BuildFeatureLookupCacheTest, MutableFeatureWeightsSaveCachesHitsAndDrops) {
   // Default Save() omits lookup_cache.
   {
     flatbuffers::FlatBufferBuilder fbb;
-    ABSL_ASSERT_OK_AND_ASSIGN(const auto offset, mfw->Save(&fbb));
+    ABSL_ASSERT_OK_AND_ASSIGN(const auto offset, mfw->Save(fbb));
     fbb.Finish(offset);
     const auto* data =
         flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
@@ -214,7 +214,7 @@ TEST(BuildFeatureLookupCacheTest, MutableFeatureWeightsSaveCachesHitsAndDrops) {
     flatbuffers::FlatBufferBuilder fbb;
     ABSL_ASSERT_OK_AND_ASSIGN(
         const auto offset,
-        mfw->Save(&fbb, FeatureLookupCacheOptions{.max_entries = 0}));
+        mfw->Save(fbb, FeatureLookupCacheOptions{.max_entries = 0}));
     fbb.Finish(offset);
     const auto* data =
         flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
@@ -228,7 +228,7 @@ TEST(BuildFeatureLookupCacheTest, MutableFeatureWeightsSaveCachesHitsAndDrops) {
     flatbuffers::FlatBufferBuilder fbb;
     ABSL_ASSERT_OK_AND_ASSIGN(
         const auto offset,
-        mfw->Save(&fbb, FeatureLookupCacheOptions{.max_entries = 2}));
+        mfw->Save(fbb, FeatureLookupCacheOptions{.max_entries = 2}));
     fbb.Finish(offset);
     const auto* data =
         flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
@@ -263,14 +263,14 @@ TEST(BuildFeatureLookupCacheTest, MutableFeatureWeightsSaveCachesHitsAndDrops) {
     flatbuffers::FlatBufferBuilder fbb;
     ABSL_ASSERT_OK_AND_ASSIGN(
         const auto offset,
-        mfw_no_counts->Save(&fbb, FeatureLookupCacheOptions{.max_entries = 8}));
+        mfw_no_counts->Save(fbb, FeatureLookupCacheOptions{.max_entries = 8}));
     fbb.Finish(offset);
     const auto* data =
         flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
     EXPECT_EQ(data->lookup_cache(), nullptr);
 
     EXPECT_EQ(
-        mfw_no_counts->Save(&fbb, FeatureLookupCacheOptions{.max_entries = 1})
+        mfw_no_counts->Save(fbb, FeatureLookupCacheOptions{.max_entries = 1})
             .status()
             .code(),
         absl::StatusCode::kInvalidArgument);
@@ -289,9 +289,8 @@ TEST(BuildFeatureLookupCacheTest, MutableFeatureWeightsSaveCachesHitsAndDrops) {
                                     std::move(counts3)));
     flatbuffers::FlatBufferBuilder fbb;
     ABSL_ASSERT_OK_AND_ASSIGN(
-        const auto offset,
-        mfw_zero_counts->Save(&fbb,
-                              FeatureLookupCacheOptions{.max_entries = 8}));
+        const auto offset, mfw_zero_counts->Save(fbb, FeatureLookupCacheOptions{
+                                                          .max_entries = 8}));
     fbb.Finish(offset);
     const auto* data =
         flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
@@ -331,7 +330,7 @@ TEST(BuildFeatureLookupCacheTest, RemapFeatureLookupCacheUpdatesAndPrunesIds) {
       const auto cached_offset,
       BuildFeatureIndexerDataFromVectors(orig_keys, orig_weights,
                                          FeatureIndexerHashFunction::XXHASH32,
-                                         &cached_fbb, fb_cache));
+                                         cached_fbb, fb_cache));
   cached_fbb.Finish(cached_offset);
   const auto* cached_data =
       flatbuffers::GetRoot<FeatureIndexerData>(cached_fbb.GetBufferPointer());
@@ -349,7 +348,7 @@ TEST(BuildFeatureLookupCacheTest, RemapFeatureLookupCacheUpdatesAndPrunesIds) {
       const auto remapped_offset,
       BuildFeatureIndexerDataFromVectors(pruned_keys, pruned_weights,
                                          FeatureIndexerHashFunction::XXHASH32,
-                                         &remapped_fbb, remapped_cache));
+                                         remapped_fbb, remapped_cache));
   remapped_fbb.Finish(remapped_offset);
   const auto* remapped_data =
       flatbuffers::GetRoot<FeatureIndexerData>(remapped_fbb.GetBufferPointer());
@@ -426,14 +425,14 @@ TEST(BuildFeatureLookupCacheTest, CopyPreservesCache) {
       const auto cached_offset,
       BuildFeatureIndexerDataFromVectors(keys, weights,
                                          FeatureIndexerHashFunction::XXHASH32,
-                                         &cached_fbb, fb_cache));
+                                         cached_fbb, fb_cache));
   cached_fbb.Finish(cached_offset);
   const auto* cached_data =
       flatbuffers::GetRoot<FeatureIndexerData>(cached_fbb.GetBufferPointer());
 
   // CopyFeatureIndexerData preserves lookup_cache verbatim.
   flatbuffers::FlatBufferBuilder copied_fbb;
-  copied_fbb.Finish(CopyFeatureIndexerData(*cached_data, &copied_fbb));
+  copied_fbb.Finish(CopyFeatureIndexerData(*cached_data, copied_fbb));
   const auto* copied_data =
       flatbuffers::GetRoot<FeatureIndexerData>(copied_fbb.GetBufferPointer());
   ASSERT_NE(copied_data->lookup_cache(), nullptr);
@@ -566,6 +565,74 @@ TEST(BuildFeatureLookupCacheTest, RemapRejectsInvalidCacheAndUnsortedKeys) {
     EXPECT_THAT(RemapFeatureLookupCache(*bad, {10u}, out_fbb),
                 ::testing::Not(::absl_testing::IsOk()));
   }
+}
+
+// TODO: Remove once FlatBufferBuilder* overloads are removed.
+TEST(BuildFeatureIndexerDataTest, PointerOverloadsForwardAndRejectNull) {
+  const std::vector<std::uint32_t> keys{10, 20};
+  const FloatFeatureWeightVector weights{{1.0f, 2.0f}};
+  const absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType> dic{
+      {10u, 0}, {20u, 1}};
+  std::vector<absl::InlinedVector<std::string, 1>> debug_features{{"a"}, {"b"}};
+  flatbuffers::FlatBufferBuilder* const null_fbb = nullptr;
+
+  EXPECT_THAT(
+      BuildFeatureIndexerDataFromVectors(
+          keys, weights, FeatureIndexerHashFunction::XXHASH32, null_fbb),
+      ::testing::Not(::absl_testing::IsOk()));
+  EXPECT_THAT(BuildFeatureIndexerData(
+                  dic, weights, FeatureIndexerHashFunction::XXHASH32, null_fbb),
+              ::testing::Not(::absl_testing::IsOk()));
+
+  flatbuffers::FlatBufferBuilder fbb;
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const auto offset, BuildFeatureIndexerData(
+                             dic, weights, FeatureIndexerHashFunction::XXHASH32,
+                             &fbb, &debug_features));
+  fbb.Finish(offset);
+  const auto& data =
+      *flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+
+  flatbuffers::FlatBufferBuilder copy_fbb;
+  const auto copied_offset = CopyFeatureIndexerData(data, &copy_fbb);
+  copy_fbb.Finish(copied_offset);
+  const auto copied_fi = FeatureIndexer::New(
+      flatbuffers::GetRoot<FeatureIndexerData>(copy_fbb.GetBufferPointer()));
+  ABSL_ASSERT_OK(copied_fi->status());
+  EXPECT_EQ(copied_fi->size(), 2u);
+
+  flatbuffers::FlatBufferBuilder parts_fbb;
+  EXPECT_FALSE(BuildFeatureKeysData(keys, &parts_fbb).IsNull());
+  EXPECT_FALSE(CopyFeatureKeysData(data, &parts_fbb).IsNull());
+  EXPECT_FALSE(CopyFeatureWeightsData(data, &parts_fbb).IsNull());
+
+  flatbuffers::FlatBufferBuilder vec_fbb;
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const auto vec_offset,
+      BuildFeatureIndexerDataFromVectors(
+          keys, weights, FeatureIndexerHashFunction::XXHASH32, &vec_fbb));
+  vec_fbb.Finish(vec_offset);
+  const auto vec_fi = FeatureIndexer::New(
+      flatbuffers::GetRoot<FeatureIndexerData>(vec_fbb.GetBufferPointer()));
+  ABSL_ASSERT_OK(vec_fi->status());
+  EXPECT_EQ(vec_fi->size(), 2u);
+
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      auto mfw,
+      MutableFeatureWeights::Make(
+          absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType>(
+              dic),
+          FloatFeatureWeightVector(weights),
+          FeatureIndexerHashFunction::XXHASH32));
+  EXPECT_THAT(mfw->Save(null_fbb), ::testing::Not(::absl_testing::IsOk()));
+  EXPECT_THAT(mfw->Save(null_fbb, &debug_features),
+              ::testing::Not(::absl_testing::IsOk()));
+
+  flatbuffers::FlatBufferBuilder save_fbb;
+  ABSL_ASSERT_OK(mfw->Save(&save_fbb));
+  flatbuffers::FlatBufferBuilder save_debug_fbb;
+  std::vector<absl::InlinedVector<std::string, 1>> save_debug{{"a"}, {"b"}};
+  ABSL_ASSERT_OK(mfw->Save(&save_debug_fbb, &save_debug));
 }
 
 }  // namespace

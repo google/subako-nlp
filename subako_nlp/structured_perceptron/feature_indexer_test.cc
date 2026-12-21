@@ -74,7 +74,7 @@ TEST(FeatureIndexerTest, BasicTest) {
     MakeTestFeatureIndexer(&expected, feature_indexer);
     EXPECT_EQ(500, feature_indexer.size());
     ABSL_ASSERT_OK_AND_ASSIGN(const auto data_offset,
-                              feature_indexer.Save(&fbb));
+                              feature_indexer.Save(fbb));
     fbb.Finish(data_offset);
     fi_data = flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
   }
@@ -119,7 +119,7 @@ TEST(FeatureIndexerTest, BasicTest) {
 TEST(FeatureIndexerTest, Invalid_NumKeysNeqNumWeights) {
   flatbuffers::FlatBufferBuilder fbb;
   const auto fb_keys = BuildFeatureKeysData(
-      std::vector<IndexedFloatFeature::IndexType>{{1, 2}}, &fbb);
+      std::vector<IndexedFloatFeature::IndexType>{{1, 2}}, fbb);
   const auto fb_weights =
       CreateFeatureWeightsFloats(fbb, fbb.CreateVector(std::vector<float>{1.0}))
           .Union();
@@ -134,14 +134,14 @@ TEST(FeatureIndexerTest, Invalid_NumKeysNeqNumWeights) {
 TEST(FeatureIndexersArrayTest, Basic) {
   flatbuffers::FlatBufferBuilder fbb;
   const auto fb_keys1 = BuildFeatureKeysData(
-      std::vector<IndexedFloatFeature::IndexType>{{1, 2}}, &fbb);
+      std::vector<IndexedFloatFeature::IndexType>{{1, 2}}, fbb);
   const auto fb_weights1 =
       CreateFeatureWeightsFloats(fbb,
                                  fbb.CreateVector(std::vector<float>{1.0, 2.0}))
           .Union();
 
   const auto fb_keys2 = BuildFeatureKeysData(
-      std::vector<IndexedFloatFeature::IndexType>{{3, 4}}, &fbb);
+      std::vector<IndexedFloatFeature::IndexType>{{3, 4}}, fbb);
   const auto fb_weights2 =
       CreateFeatureWeightsFloats(fbb,
                                  fbb.CreateVector(std::vector<float>{3.0, 4.0}))
@@ -253,7 +253,7 @@ BuildCachedIndexerDataForTest(
         BuildFeatureLookupCache(dic, feature_counts, keys, options, fbb));
   }
   return BuildFeatureIndexerDataFromVectors(
-      keys, weights, FeatureIndexerHashFunction::XXHASH32, &fbb, fb_cache);
+      keys, weights, FeatureIndexerHashFunction::XXHASH32, fbb, fb_cache);
 }
 
 // Helper to build a FeatureIndexerData with explicit raw cache entries for
@@ -262,7 +262,7 @@ const FeatureIndexerData* BuildRawCachedIndexerData(
     const std::vector<std::uint32_t>& keys, const std::vector<float>& weights,
     bool include_entries, const std::vector<FeatureLookupCacheEntry>& entries,
     std::uint32_t hash_multiplier, flatbuffers::FlatBufferBuilder& fbb) {
-  const auto fb_keys = BuildFeatureKeysData(keys, &fbb);
+  const auto fb_keys = BuildFeatureKeysData(keys, fbb);
   const auto fb_weights =
       CreateFeatureWeightsFloats(fbb, fbb.CreateVector(weights)).Union();
   flatbuffers::Offset<flatbuffers::Vector<const FeatureLookupCacheEntry*>>
@@ -293,7 +293,7 @@ TEST(FeatureIndexerLookupCacheTest, LookupAcrossSizesAndEdgeCases) {
   ABSL_ASSERT_OK_AND_ASSIGN(
       const auto base_offset,
       BuildFeatureIndexerDataFromVectors(
-          keys, weights, FeatureIndexerHashFunction::XXHASH32, &base_fbb));
+          keys, weights, FeatureIndexerHashFunction::XXHASH32, base_fbb));
   base_fbb.Finish(base_offset);
   const auto* base_data =
       flatbuffers::GetRoot<FeatureIndexerData>(base_fbb.GetBufferPointer());
@@ -448,7 +448,7 @@ TEST(FeatureIndexerLookupCacheTest, SizeDebugStringIncludesCacheBytes) {
   ABSL_ASSERT_OK_AND_ASSIGN(
       const auto base_offset,
       BuildFeatureIndexerDataFromVectors(
-          keys, weights, FeatureIndexerHashFunction::XXHASH32, &base_fbb));
+          keys, weights, FeatureIndexerHashFunction::XXHASH32, base_fbb));
   base_fbb.Finish(base_offset);
   const auto uncached = FeatureIndexer::New(
       flatbuffers::GetRoot<FeatureIndexerData>(base_fbb.GetBufferPointer()));
@@ -538,7 +538,7 @@ TEST(FeatureIndexersArrayTest, MixedCachedAndUncached) {
   ABSL_ASSERT_OK_AND_ASSIGN(const auto off0,
                             BuildFeatureIndexerDataFromVectors(
                                 {1, 2}, FloatFeatureWeightVector{{1.0f, 2.0f}},
-                                FeatureIndexerHashFunction::XXHASH32, &fbb0));
+                                FeatureIndexerHashFunction::XXHASH32, fbb0));
   fbb0.Finish(off0);
   const auto* data0 =
       flatbuffers::GetRoot<FeatureIndexerData>(fbb0.GetBufferPointer());

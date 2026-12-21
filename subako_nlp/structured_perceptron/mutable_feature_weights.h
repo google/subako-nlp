@@ -31,6 +31,7 @@
 #include "absl/types/span.h"
 #include "flatbuffers/buffer.h"
 #include "flatbuffers/flatbuffer_builder.h"
+#include "gloop/util/status/ret_check.h"
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.lite.fbs.h"
@@ -127,7 +128,7 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
   // at least one positive count for a non-zero fingerprint, populates a static
   // 2-way lookup cache from the collected lookup frequencies.
   absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
-      flatbuffers::FlatBufferBuilder* fbb,
+      flatbuffers::FlatBufferBuilder& fbb,
       FeatureLookupCacheOptions lookup_cache_options = {}) const {
     ABSL_RETURN_IF_ERROR(status());
     return BuildFeatureIndexerData<std::string>(
@@ -135,17 +136,35 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
         feature_counts_, lookup_cache_options);
   }
 
+  // TODO: Remove once callers migrate to FlatBufferBuilder&.
+  absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
+      flatbuffers::FlatBufferBuilder* fbb,
+      FeatureLookupCacheOptions lookup_cache_options = {}) const {
+    RET_CHECK_NE(fbb, nullptr);
+    return Save(*fbb, lookup_cache_options);
+  }
+
   // Overload that also prunes and re-orders `debug_features` to match the
   // exported key order. `DebugFeature` can be any moveable type.
   template <typename DebugFeature>
   absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
-      flatbuffers::FlatBufferBuilder* fbb,
+      flatbuffers::FlatBufferBuilder& fbb,
       std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features,
       FeatureLookupCacheOptions lookup_cache_options = {}) const {
     ABSL_RETURN_IF_ERROR(status());
     return BuildFeatureIndexerData(dic_, weight_vector_, hash_fn_, fbb,
                                    debug_features, feature_counts_,
                                    lookup_cache_options);
+  }
+
+  // TODO: Remove once callers migrate to FlatBufferBuilder&.
+  template <typename DebugFeature>
+  absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>> Save(
+      flatbuffers::FlatBufferBuilder* fbb,
+      std::vector<absl::InlinedVector<DebugFeature, 1>>* debug_features,
+      FeatureLookupCacheOptions lookup_cache_options = {}) const {
+    RET_CHECK_NE(fbb, nullptr);
+    return Save<DebugFeature>(*fbb, debug_features, lookup_cache_options);
   }
 
  private:

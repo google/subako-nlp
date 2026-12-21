@@ -180,7 +180,7 @@ absl::StatusOr<MaxEntTrainAndEvaluateResult> FinishTrainMaxEntClassifier(
 
     const auto fb_classes = fbb.CreateVector(classes);
     const auto fb_features =
-        CopyFeatureIndexerData(res.features_and_weights(), &fbb);
+        CopyFeatureIndexerData(res.features_and_weights(), fbb);
     models.push_back(
         CreateMaxEntClassifierModelData(fbb, fb_classes, fb_features));
   }

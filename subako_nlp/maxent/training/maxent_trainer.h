@@ -327,7 +327,7 @@ absl::StatusOr<TrainingResult> TrainMaxEntModel(
   result.total_loss = total_loss;
 
   ABSL_ASSIGN_OR_RETURN(flatbuffers::Offset<FeatureIndexerData> fi_offset,
-                        mutable_fi.Save(&result.fbb, &result.debug_features));
+                        mutable_fi.Save(result.fbb, &result.debug_features));
   result.fbb.Finish(fi_offset);
 
   result.resubstitution_eval = EvaluateMaxEntModel(result, maxent_examples);

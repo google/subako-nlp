@@ -200,6 +200,7 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
+        "@gloop//gloop/util/status:ret_check",
     ],
 )
 
@@ -219,6 +220,7 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
+        "@gloop//gloop/util/status:ret_check",
     ],
 )
 
