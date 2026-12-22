@@ -567,5 +567,94 @@ TEST(BuildFeatureLookupCacheTest, RemapRejectsInvalidCacheAndUnsortedKeys) {
   }
 }
 
+TEST(BuildFeatureLookupCacheTest, MutableFeatureWeightsBuildLookupCache) {
+  absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType> dic{
+      {100u, 0},
+      {200u, 1},
+      {300u, 2},
+      {400u, 3},
+  };
+  FloatFeatureWeightVector weights{{1.0f, 2.0f, 3.0f, 4.0f}};
+  std::vector<std::uint32_t> counts{30, 100, 50, 10};
+
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      auto mfw, MutableFeatureWeights::Make(
+                    std::move(dic), std::move(weights),
+                    FeatureIndexerHashFunction::FARMHASH32, std::move(counts)));
+
+  // Prune keys 200 and 400 so surviving keys {100, 300} map to indices {0, 1}.
+  const std::vector<std::uint32_t> pruned_keys{100u, 300u};
+  const FloatFeatureWeightVector pruned_weights{{1.0f, 3.0f}};
+
+  // Disabled options return an empty offset.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const auto fb_cache,
+        mfw->BuildLookupCache(
+            pruned_keys, FeatureLookupCacheOptions{.max_entries = 0}, fbb));
+    EXPECT_TRUE(fb_cache.IsNull());
+  }
+
+  // Single 2-slot bucket puts hottest pruned key (fp=200 -> kInvalidIndex) in
+  // slot 0 and hottest surviving key (fp=300 -> new index 1) in slot 1.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const auto fb_cache,
+        mfw->BuildLookupCache(pruned_keys,
+                              FeatureLookupCacheOptions{
+                                  .max_entries = 2,
+                                  .hash_multiplier = 0x13579BDFu,
+                              },
+                              fbb));
+    EXPECT_FALSE(fb_cache.IsNull());
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const auto offset,
+        BuildFeatureIndexerDataFromVectors(
+            pruned_keys, pruned_weights, FeatureIndexerHashFunction::FARMHASH32,
+            fbb, fb_cache));
+    fbb.Finish(offset);
+    const auto* data =
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+    ASSERT_NE(data->lookup_cache(), nullptr);
+    EXPECT_EQ(data->lookup_cache()->hash_multiplier(), 0x13579BDFu);
+    const auto* entries = data->lookup_cache()->entries();
+    ASSERT_EQ(entries->size(), 2u);
+    EXPECT_GE(fbb.GetBufferMinAlignment(), 16u);
+    EXPECT_EQ((entries->Data() - fbb.GetBufferPointer()) % 16, 0);
+    EXPECT_EQ(entries->Get(0)->fingerprint(), 200u);
+    EXPECT_EQ(entries->Get(0)->id(), IndexedFloatFeature::kInvalidIndex);
+    EXPECT_EQ(entries->Get(1)->fingerprint(), 300u);
+    EXPECT_EQ(entries->Get(1)->id(), 1u);
+
+    const auto fi = FeatureIndexer::New(data);
+    ABSL_ASSERT_OK(fi->status());
+    EXPECT_EQ(fi->lookup_cache_size(), 2u);
+    EXPECT_EQ(fi->idFromFingerprint(100u), 0u);
+    EXPECT_EQ(fi->idFromFingerprint(200u), IndexedFloatFeature::kInvalidIndex);
+    EXPECT_EQ(fi->idFromFingerprint(300u), 1u);
+    EXPECT_EQ(fi->idFromFingerprint(400u), IndexedFloatFeature::kInvalidIndex);
+  }
+
+  // Invalid MutableFeatureWeights returns its error status.
+  {
+    MutableFeatureWeights invalid_mfw(
+        absl::flat_hash_map<std::uint32_t, IndexedFloatFeature::IndexType>{
+            {10u, 0}, {20u, 1}},
+        FloatFeatureWeightVector{{1.0f}},
+        FeatureIndexerHashFunction::FARMHASH32);
+    ASSERT_FALSE(invalid_mfw.status().ok());
+    flatbuffers::FlatBufferBuilder fbb;
+    EXPECT_EQ(
+        invalid_mfw
+            .BuildLookupCache(pruned_keys,
+                              FeatureLookupCacheOptions{.max_entries = 2}, fbb)
+            .status()
+            .code(),
+        absl::StatusCode::kInvalidArgument);
+  }
+}
+
 }  // namespace
 }  // namespace subako_nlp

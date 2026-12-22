@@ -121,6 +121,19 @@ class MutableFeatureWeights : public BaseFeatureIndexer {
                                     out_weights);
   }
 
+  // Builds a static 2-way `FeatureLookupCache` from the collected lookup
+  // frequencies resolved against `sorted_keys` (e.g. after pruning or before
+  // quantization). Returns an empty offset (`{0}`) if `lookup_cache_options`
+  // disables caching or no positive counts were recorded.
+  absl::StatusOr<flatbuffers::Offset<FeatureLookupCache>> BuildLookupCache(
+      absl::Span<const std::uint32_t> sorted_keys,
+      const FeatureLookupCacheOptions& lookup_cache_options,
+      flatbuffers::FlatBufferBuilder& fbb) const {
+    ABSL_RETURN_IF_ERROR(status());
+    return BuildFeatureLookupCache(dic_, feature_counts_, sorted_keys,
+                                   lookup_cache_options, fbb);
+  }
+
   // Builds `FeatureIndexerData` (for use with `FeatureIndexer`).
   //
   // If `lookup_cache_options.max_entries > 0` and `feature_counts_` contains

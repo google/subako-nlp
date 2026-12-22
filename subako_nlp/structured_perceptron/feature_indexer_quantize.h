@@ -39,7 +39,8 @@ BuildQuantizedFeatureIndexerData(
     quantization::QuantizationType quantization_type,
     absl::Span<const uint32_t> quantized_weights,
     const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
-    flatbuffers::FlatBufferBuilder& fbb);
+    flatbuffers::FlatBufferBuilder& fbb,
+    flatbuffers::Offset<FeatureLookupCache> lookup_cache = {0});
 
 absl::StatusOr<std::pair<FeatureWeightsData, flatbuffers::Offset<void>>>
 BuildQuantizedFeatureWeightsData(

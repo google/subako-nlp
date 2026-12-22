@@ -73,14 +73,15 @@ BuildQuantizedFeatureIndexerData(
     quantization::QuantizationType quantization_type,
     absl::Span<const uint32_t> quantized_weights,
     const std::vector<float>& codebook, FeatureIndexerHashFunction hash_fn,
-    flatbuffers::FlatBufferBuilder& fbb) {
+    flatbuffers::FlatBufferBuilder& fbb,
+    flatbuffers::Offset<FeatureLookupCache> lookup_cache) {
   ABSL_ASSIGN_OR_RETURN(
       (auto [fb_weights_type, fb_weights]),
       BuildQuantizedFeatureWeightsData(quantization_type, quantized_weights,
                                        codebook, fbb));
   const auto fb_keys = BuildFeatureKeysData(keys, fbb);
   return CreateFeatureIndexerData(fbb, fb_keys, fb_weights_type, fb_weights,
-                                  hash_fn);
+                                  hash_fn, lookup_cache);
 }
 
 absl::StatusOr<flatbuffers::Offset<FeatureIndexerData>>
