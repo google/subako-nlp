@@ -18,10 +18,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <memory>
 #include <string>
+#include <utility>
 
 #include "absl/log/check.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "flatbuffers/vector.h"
@@ -29,6 +31,7 @@
 #include "marisa/base.h"
 #include "marisa/key.h"
 #include "marisa/trie.h"
+#include "subako_nlp/hamlex/marisa_trie_map.h"
 
 namespace subako_nlp::hamlex {
 
@@ -144,24 +147,65 @@ class Trie {
   using iterator = Iterator;
   using const_iterator = Iterator;
 
+  // Validates `data` (non-empty and properly aligned) and maps it into a
+  // `Trie`, catching any exceptions thrown by `marisa::Trie::map`.
+  //
+  // Note: This validates the header, section bounds, and config flags checked
+  // by `marisa::Trie::map`; it does not deeply validate internal bitvector or
+  // cache invariants against adversarial inputs.
+  //
+  // Complexity: O(num_trie_levels) time and O(num_trie_levels) extra space
+  // (typically <= 5 levels, independent of key count); does not copy or scan
+  // keys.
+  //
+  // Requires: `data` must outlive the returned `Trie`.
+  static absl::StatusOr<Trie> From(absl::Span<const std::uint8_t> data) {
+    absl::StatusOr<marisa::Trie> marisa_trie = MapMarisaTrie(data);
+    if (!marisa_trie.ok()) return std::move(marisa_trie).status();
+    return Trie(std::move(*marisa_trie));
+  }
+
+  // Validates `fb_vector` (non-null, non-empty, and properly aligned) and maps
+  // it into a `Trie`, catching any exceptions thrown by `marisa::Trie::map`.
+  //
+  // Note: This validates the header, section bounds, and config flags checked
+  // by `marisa::Trie::map`; it does not deeply validate internal bitvector or
+  // cache invariants against adversarial inputs.
+  //
+  // Complexity: O(num_trie_levels) time and O(num_trie_levels) extra space
+  // (typically <= 5 levels, independent of key count); does not copy or scan
+  // keys.
+  //
+  // Requires: `fb_vector` must outlive the returned `Trie`.
+  static absl::StatusOr<Trie> From(
+      const flatbuffers::Vector<std::uint8_t>* fb_vector) {
+    if (fb_vector == nullptr) {
+      return absl::InvalidArgumentError("Trie FlatBuffer vector is null");
+    }
+    return From(absl::MakeSpan(fb_vector->data(), fb_vector->size()));
+  }
+
+  // Prefer `Trie::From(...)` to validate inputs and avoid uncaught exceptions
+  // in `-fno-exceptions` builds.
+  //
   // Requires:
   // 1. `data` must outlive the trie.
-  // 2. `data.data()` must have at least 8-byte alignment.
+  // 2. `data.data()` must have at least `kRequiredMarisaTrieAlignment`-byte
+  //    alignment.
   explicit Trie(absl::Span<const std::uint8_t> data) {
-#ifdef __ANDROID__
-    // On Android, it isn't possible to guarantee 8-byte alignment for data
-    // loaded from assets, so we need to accept 4-byte alignment in that case.
-    // All Android CPUs support unaligned reads, so it's fine.
-    DCHECK(reinterpret_cast<const std::uintptr_t>(data.data()) % 4 == 0);
-#else
-    DCHECK(reinterpret_cast<const std::uintptr_t>(data.data()) % 8 == 0);
-#endif
+    DCHECK(reinterpret_cast<const std::uintptr_t>(data.data()) %
+               kRequiredMarisaTrieAlignment ==
+           0);
     marisa_trie_.map(reinterpret_cast<const char*>(data.data()), data.size());
   }
 
+  // Prefer `Trie::From(...)` to validate inputs and avoid uncaught exceptions
+  // in `-fno-exceptions` builds.
+  //
   // Requires:
   // 1. `fb_vector` must not be null and must outlive the trie.
-  // 2. `fb_vector->data()` must have at least 8-byte alignment.
+  // 2. `fb_vector->data()` must have at least `kRequiredMarisaTrieAlignment`-
+  //    byte alignment.
   explicit Trie(const flatbuffers::Vector<std::uint8_t>* fb_vector)
       : Trie(absl::MakeSpan(fb_vector->data(), fb_vector->size())) {}
 
@@ -221,6 +265,9 @@ class Trie {
   Trie& operator=(Trie&&) noexcept = default;
 
  private:
+  explicit Trie(marisa::Trie&& marisa_trie) noexcept
+      : marisa_trie_(std::move(marisa_trie)) {}
+
   marisa::Trie marisa_trie_;
 
   template <typename ValueDecoderT>

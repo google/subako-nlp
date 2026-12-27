@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <utility>
 
+#include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -85,6 +86,14 @@ class EntryListMapValueDecoder {
 
   static absl::StatusOr<EntryListMapValueDecoder<FieldsDecoderT>> From(
       const EntryListTrieFb& fb, FieldsDecoderT&& fields_decoder) {
+    if (fb.entry_list_data() == nullptr) {
+      return absl::InvalidArgumentError(
+          "EntryListTrieFb entry_list_data is null");
+    }
+    if (fb.entry_list_offsets() == nullptr) {
+      return absl::InvalidArgumentError(
+          "EntryListTrieFb entry_list_offsets is null");
+    }
     return From(std::move(fields_decoder),
                 absl::string_view(
                     reinterpret_cast<const char*>(fb.entry_list_data()->data()),
@@ -122,11 +131,19 @@ class EntryListTrie : public TrieMap<EntryListMapValueDecoder<FieldsDecoderT>> {
 
   // The underlying storage of `trie_data`, `entry_list_data`, and
   // `entry_list_offsets_data` must outlive the resulting `EntryListTrie`.
+  //
+  // Note: Trie validation covers the header, section bounds, and config flags
+  // checked by `marisa::Trie::map`; it does not deeply validate internal
+  // bitvector or cache invariants against adversarial inputs.
+  //
+  // Complexity: O(num_trie_levels) time and O(num_trie_levels) extra space
+  // (essentially O(1) in key count); maps Marisa trie metadata and parses the
+  // Elias-Fano header without scanning offsets or entry-list payloads.
   static absl::StatusOr<EntryListTrie<FieldsDecoderT>> From(
       absl::Span<const std::uint8_t> trie_data, FieldsDecoderT&& fields_decoder,
       absl::string_view entry_list_data,
       absl::string_view entry_list_offsets_data) {
-    Trie trie{trie_data};
+    ABSL_ASSIGN_OR_RETURN(Trie trie, Trie::From(trie_data));
     ABSL_ASSIGN_OR_RETURN(auto value_decoder,
                           EntryListMapValueDecoder<FieldsDecoderT>::From(
                               std::move(fields_decoder), entry_list_data,
@@ -136,16 +153,23 @@ class EntryListTrie : public TrieMap<EntryListMapValueDecoder<FieldsDecoderT>> {
   }
 
   // The underlying storage of `fb` must outlive the resulting `EntryListTrie`.
+  //
+  // Note: Trie validation covers the header, section bounds, and config flags
+  // checked by `marisa::Trie::map`; it does not deeply validate internal
+  // bitvector or cache invariants against adversarial inputs.
+  //
+  // Complexity: O(num_trie_levels) time and O(num_trie_levels) extra space
+  // (essentially O(1) in key count); checks vector pointers for null, maps
+  // Marisa trie metadata, and parses the Elias-Fano header without scanning
+  // offsets or entry-list payloads.
   static absl::StatusOr<EntryListTrie<FieldsDecoderT>> From(
       const EntryListTrieFb& fb, FieldsDecoderT&& fields_decoder) {
-    return From(absl::MakeSpan(fb.trie_data()->data(), fb.trie_data()->size()),
-                std::move(fields_decoder),
-                absl::string_view(
-                    reinterpret_cast<const char*>(fb.entry_list_data()->data()),
-                    fb.entry_list_data()->size()),
-                absl::string_view(reinterpret_cast<const char*>(
-                                      fb.entry_list_offsets()->data()),
-                                  fb.entry_list_offsets()->size()));
+    ABSL_ASSIGN_OR_RETURN(Trie trie, Trie::From(fb.trie_data()));
+    ABSL_ASSIGN_OR_RETURN(auto value_decoder,
+                          EntryListMapValueDecoder<FieldsDecoderT>::From(
+                              fb, std::move(fields_decoder)));
+    return EntryListTrie<FieldsDecoderT>(std::move(trie),
+                                         std::move(value_decoder));
   }
 };
 

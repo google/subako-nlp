@@ -75,11 +75,37 @@ cc_library(
     ],
 )
 
+# Note: OSS Bazel consumers passing global `--copt=-fno-exceptions` must exempt
+# `marisa_trie_map.cc` via `--per_file_copt` (e.g.
+# `--per_file_copt=.*marisa_trie_map\.cc$@-fexceptions`) so exception handling
+# remains enabled for catching `marisa::Trie::map` errors.
+cc_library(
+    name = "marisa_trie_map",
+    srcs = ["marisa_trie_map.cc"],
+    hdrs = ["marisa_trie_map.h"],
+    copts = select({
+        "@rules_cc//cc/compiler:msvc-cl": ["/EHsc"],
+        "@rules_cc//cc/compiler:clang-cl": ["/EHsc"],
+        "//conditions:default": ["-fexceptions"],
+    }),
+    features = ["-use_header_modules"],  # Incompatible with -fexceptions.
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
+        "@marisa-trie//:marisa-trie",
+    ],
+)
+
 cc_library(
     name = "trie",
     hdrs = ["trie.h"],
     deps = [
+        ":marisa_trie_map",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
@@ -120,6 +146,7 @@ cc_library(
         ":trie",
         ":trie_map",
         "//subako_nlp/int_encoding:int_decode",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
@@ -238,10 +265,17 @@ cc_test(
     name = "trie_test",
     srcs = ["trie_test.cc"],
     deps = [
+        ":entry_list_trie_cc_fbs",
+        ":marisa_trie_map",
         ":trie",
         "//subako_nlp/hamlex/testing:trie_data",
         "//subako_nlp/testing:subako_nlp_test_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@flatbuffers//:runtime_cc",
+        "@marisa-trie//:marisa-trie",
     ],
 )
 
@@ -262,12 +296,18 @@ cc_test(
     srcs = ["entry_list_trie_test.cc"],
     deps = [
         ":entry_list_trie",
+        ":entry_list_trie_cc_fbs",
         ":field_decoder",
         "//subako_nlp/hamlex/builder:list_offsets_builder",
         "//subako_nlp/hamlex/decoders:single_byte_decoder",
         "//subako_nlp/hamlex/testing:trie_data",
         "//subako_nlp/int_encoding:int_encode",
         "//subako_nlp/testing:subako_nlp_test_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@flatbuffers//:runtime_cc",
     ],
 )

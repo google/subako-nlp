@@ -27,10 +27,12 @@ build --cxxopt=-fsized-deallocation --host_cxxopt=-fsized-deallocation
 build --copt=-DGTEST_DEFAULT_DEATH_TEST_STYLE='"threadsafe"' --host_copt=-DGTEST_DEFAULT_DEATH_TEST_STYLE='"threadsafe"'
 build --define=absl=1
 
-# Build with unsigned chars and without exceptions (except marisa-trie).
+# Build with unsigned chars and without exceptions (except marisa-trie and the
+# Marisa trie mapping wrapper).
 build --copt=-funsigned-char --host_copt=-funsigned-char
 build --copt=-fno-exceptions --host_copt=-fno-exceptions
 build --per_file_copt=external/.*marisa.*@-fexceptions --host_per_file_copt=external/.*marisa.*@-fexceptions
+build --per_file_copt=subako_nlp/hamlex/marisa_trie_map\.cc@-fexceptions --host_per_file_copt=subako_nlp/hamlex/marisa_trie_map\.cc@-fexceptions
 
 # Disable noisy warnings from external dependencies.
 build --copt=-Wno-deprecated-declarations --host_copt=-Wno-deprecated-declarations
