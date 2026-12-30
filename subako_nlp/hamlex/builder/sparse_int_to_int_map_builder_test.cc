@@ -131,7 +131,8 @@ TEST(SparseIntToIntMapTest, RejectsInvalidInputs) {
                 StatusIs(absl::StatusCode::kInvalidArgument));
   }
 
-  // Valid keys, truncated ShrunkArray values buffer caught by Validate().
+  // Valid keys, truncated ShrunkArray values buffer caught by Validate()
+  // and by From() (which validates internally).
   {
     std::vector<std::pair<uint64_t, uint64_t>> pairs;
     for (uint64_t i = 0; i < 16; ++i) {
@@ -156,6 +157,8 @@ TEST(SparseIntToIntMapTest, RejectsInvalidInputs) {
     const auto* bad_fb = flatbuffers::GetTemporaryPointer(
         bad_fbb, CreateSparseIntToIntMapFb(bad_fbb, keys, bad_values));
     EXPECT_THAT(SparseIntToIntMap::Validate(bad_fb),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(SparseIntToIntMap::From(bad_fb),
                 StatusIs(absl::StatusCode::kInvalidArgument));
   }
 

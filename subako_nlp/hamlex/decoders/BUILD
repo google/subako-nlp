@@ -91,6 +91,7 @@ cc_library(
     deps = [
         ":shrunk_array_cc_fbs",
         ":varint32_decoder",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",

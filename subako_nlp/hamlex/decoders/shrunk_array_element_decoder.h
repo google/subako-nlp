@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 
+#include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -67,35 +68,75 @@ class ShrunkArrayElementDecoder {
   }
 
   // Runs O(1) structural validation (`Validate(data)` without `raw_size`) and
-  // returns a bound decoder. Call `Validate(data, raw_size)` for full bounds
-  // checking over `[0, raw_size)`. `data` must outlive the returned decoder.
+  // returns a bound decoder. This alone does NOT establish that reads over
+  // any particular index range stay in bounds (e.g. a truncated `array` can
+  // pass), so it is only suitable for trusted data or data already checked
+  // with `Validate(data, raw_size)`. Prefer `From(data, raw_size)` for
+  // untrusted input. `data` must outlive the returned decoder.
   static absl::StatusOr<ShrunkArrayElementDecoder> From(
       const ShrunkArrayFb* data) {
     if (const absl::Status status = Validate(data); !status.ok()) {
       return status;
     }
-    return ShrunkArrayElementDecoder(data);
+    return ShrunkArrayElementDecoder(data, std::nullopt);
+  }
+
+  // Validates `data` for reads over `[0, raw_size)` (see `Validate()`) and
+  // returns a bound decoder that bounds-checks indices against `raw_size`.
+  // This is the safe entry point for untrusted input when the element count
+  // is known. `data` must outlive the returned decoder.
+  static absl::StatusOr<ShrunkArrayElementDecoder> From(
+      const ShrunkArrayFb* data, std::size_t raw_size) {
+    if (const absl::Status status = Validate(data, raw_size); !status.ok()) {
+      return status;
+    }
+    return ShrunkArrayElementDecoder(data, raw_size);
+  }
+
+  // Like `From(data, raw_size)`, but only runs O(1) structural validation.
+  // Precondition: `Validate(data, raw_size)` has already succeeded for this
+  // exact `data`, or `data` is trusted. Indices are still bounds-checked
+  // against `raw_size`. `data` must outlive the returned decoder.
+  static absl::StatusOr<ShrunkArrayElementDecoder> FromPrevalidated(
+      const ShrunkArrayFb* data, std::size_t raw_size) {
+    if (const absl::Status status = Validate(data); !status.ok()) {
+      return status;
+    }
+    return ShrunkArrayElementDecoder(data, raw_size);
   }
 
   // Prefer `From()` to validate `data` and avoid fatal `CHECK` aborts in
   // `ShrunkArray::UnalignedLittleEndianReader::Bind()`.
   // `data` must not be null and must outlive this decoder.
   explicit ShrunkArrayElementDecoder(const ShrunkArrayFb* data)
-      : reader_(::ShrunkArray::UnalignedLittleEndianReader::New()) {
-    reader_->Bind(data->array() != nullptr ? data->array()->Data() : nullptr,
-                  data->key()->data()->Data());
-  }
+      : ShrunkArrayElementDecoder(data, std::nullopt) {}
+
+  // Element count passed to `From(data, raw_size)` /
+  // `FromPrevalidated(data, raw_size)`, if any.
+  std::optional<std::size_t> size() const { return size_; }
 
   std::uint64_t Decode(absl::string_view& data) const {
     return (*this)[Varint32Decoder{}.Decode(data)];
   }
 
   std::uint64_t operator[](std::size_t index) const {
+    if (size_.has_value()) {
+      CHECK_LT(index, *size_) << "ShrunkArrayElementDecoder index out of range";
+    }
     return reader_->SharedGet(index);
   }
 
  private:
+  ShrunkArrayElementDecoder(const ShrunkArrayFb* data,
+                            std::optional<std::size_t> size)
+      : reader_(::ShrunkArray::UnalignedLittleEndianReader::New()),
+        size_(size) {
+    reader_->Bind(data->array() != nullptr ? data->array()->Data() : nullptr,
+                  data->key()->data()->Data());
+  }
+
   std::unique_ptr<::ShrunkArray::UnalignedLittleEndianReader> reader_;
+  std::optional<std::size_t> size_;
 };
 
 }  // namespace subako_nlp::hamlex

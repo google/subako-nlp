@@ -32,11 +32,18 @@ namespace subako_nlp::hamlex {
 // and a `ShrunkArray` of values.
 class SparseIntToIntMap {
  public:
-  // Runs O(1) structural validation on `fb` (null fields, Elias-Fano key
-  // header, and `ShrunkArray` decode-key/header bounds) and constructs the map.
-  // Call `Validate(fb)` for full linear validation of untrusted inputs.
-  // `fb` must outlive the result.
+  // Validates `fb` (see `Validate()`) and constructs the map. Safe for
+  // untrusted input: a truncated keys/values buffer is rejected here rather
+  // than read out of bounds on lookup. `fb` must outlive the result.
   static absl::StatusOr<SparseIntToIntMap> From(const SparseIntToIntMapFb* fb);
+
+  // Like `From()`, but only runs O(1) structural validation (null fields,
+  // Elias-Fano key header/minimum size, and `ShrunkArray` decode-key/header
+  // bounds). Precondition: `Validate(fb)` has already succeeded for this
+  // exact `fb`, or `fb` is trusted. Without that precondition, lookups on a
+  // truncated buffer may read out of bounds. `fb` must outlive the result.
+  static absl::StatusOr<SparseIntToIntMap> FromPrevalidated(
+      const SparseIntToIntMapFb* fb);
 
   // Validates `fb` thoroughly: runs `elias_fano::Validate()` on `keys` and
   // `ShrunkArrayElementDecoder::Validate()` on `values` for `[0, size())`.

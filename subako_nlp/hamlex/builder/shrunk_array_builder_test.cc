@@ -152,7 +152,26 @@ TEST(ShrunkArrayElementDecoderTest, RejectsInvalidInputs) {
         bad_fbb, CreateShrunkArrayFb(bad_fbb, &key, truncated));
     EXPECT_THAT(ShrunkArrayElementDecoder::Validate(bad_fb, /*raw_size=*/8),
                 StatusIs(absl::StatusCode::kInvalidArgument));
+    // The sized From() validates internally, so it rejects it too.
+    EXPECT_THAT(ShrunkArrayElementDecoder::From(bad_fb, /*raw_size=*/8),
+                StatusIs(absl::StatusCode::kInvalidArgument));
   }
+}
+
+TEST(ShrunkArrayElementDecoderTest, SizedFrom) {
+  flatbuffers::FlatBufferBuilder fbb;
+  const ShrunkArrayFb* fb = flatbuffers::GetTemporaryPointer(
+      fbb, BuildShrunkArrayFlatBuffer(fbb, {10, 20, 30},
+                                      ShrunkArrayComplexity::kZerosMsb));
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      ShrunkArrayElementDecoder decoder,
+      ShrunkArrayElementDecoder::From(fb, /*raw_size=*/3));
+  EXPECT_EQ(decoder.size(), 3);
+  EXPECT_EQ(decoder[2], 30);
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      ShrunkArrayElementDecoder prevalidated,
+      ShrunkArrayElementDecoder::FromPrevalidated(fb, /*raw_size=*/3));
+  EXPECT_EQ(prevalidated[1], 20);
 }
 
 INSTANTIATE_TEST_SUITE_P(

@@ -71,6 +71,15 @@ absl::Status ValidateKeysHeaderAndMinSize(absl::Span<const char> keys_span) {
 
 absl::StatusOr<SparseIntToIntMap> SparseIntToIntMap::From(
     const SparseIntToIntMapFb* fb) {
+  // O(1) structural checks first, preserving their error codes, then full
+  // validation so a truncated buffer is rejected here, not on lookup.
+  ABSL_ASSIGN_OR_RETURN(SparseIntToIntMap map, FromPrevalidated(fb));
+  ABSL_RETURN_IF_ERROR(Validate(fb));
+  return map;
+}
+
+absl::StatusOr<SparseIntToIntMap> SparseIntToIntMap::FromPrevalidated(
+    const SparseIntToIntMapFb* fb) {
   if (fb == nullptr) {
     return absl::InvalidArgumentError("SparseIntToIntMapFb is null");
   }
@@ -81,8 +90,10 @@ absl::StatusOr<SparseIntToIntMap> SparseIntToIntMap::From(
       reinterpret_cast<const char*>(fb->keys()->data()), fb->keys()->size());
   ABSL_RETURN_IF_ERROR(ValidateKeysHeaderAndMinSize(keys_span));
   ABSL_ASSIGN_OR_RETURN(auto key_decoder, elias_fano::Decoder::Make(keys_span));
-  ABSL_ASSIGN_OR_RETURN(auto value_decoder,
-                        ShrunkArrayElementDecoder::From(fb->values()));
+  ABSL_ASSIGN_OR_RETURN(
+      auto value_decoder,
+      ShrunkArrayElementDecoder::FromPrevalidated(fb->values(),
+                                                  key_decoder.size()));
   return SparseIntToIntMap(std::move(key_decoder), std::move(value_decoder));
 }
 
