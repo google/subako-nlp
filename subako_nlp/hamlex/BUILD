@@ -162,10 +162,12 @@ cc_library(
         ":sparse_int_to_int_map_cc_fbs",
         ":sparse_int_to_int_map_cc_fbs_transitive_deps",
         "//subako_nlp/hamlex/decoders:shrunk_array_element_decoder",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:span",
         "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
     ],
 )
 

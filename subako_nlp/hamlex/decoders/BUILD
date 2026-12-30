@@ -91,6 +91,10 @@ cc_library(
     deps = [
         ":shrunk_array_cc_fbs",
         ":varint32_decoder",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
         "@gloop//gloop/util/coding:shrunk-array",
     ],
 )

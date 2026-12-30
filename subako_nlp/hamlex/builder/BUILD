@@ -225,6 +225,8 @@ cc_test(
         "//subako_nlp/hamlex/decoders:shrunk_array_cc_fbs",
         "//subako_nlp/hamlex/decoders:shrunk_array_element_decoder",
         "//subako_nlp/testing:subako_nlp_test_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings:string_view",
         "@flatbuffers//:runtime_cc",
     ],
@@ -236,7 +238,11 @@ cc_test(
     deps = [
         ":sparse_int_to_int_map_builder",
         "//subako_nlp/hamlex:sparse_int_to_int_map",
+        "//subako_nlp/hamlex:sparse_int_to_int_map_cc_fbs",
+        "//subako_nlp/hamlex/decoders:shrunk_array_cc_fbs",
         "//subako_nlp/testing:subako_nlp_test_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
         "@flatbuffers//:runtime_cc",
     ],
 )

@@ -16,8 +16,14 @@
 #define SUBAKO_NLP_HAMLEX_DECODERS_SHRUNK_ARRAY_ELEMENT_DECODER_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <optional>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "gloop/util/coding/shrunk-array.h"
 #include "subako_nlp/hamlex/decoders/shrunk_array.lite.fbs.h"
 #include "subako_nlp/hamlex/decoders/varint32_decoder.h"
@@ -29,6 +35,50 @@ class ShrunkArrayElementDecoder {
  public:
   using value_type = std::uint64_t;
 
+  // Validates `data` using `ShrunkArray::ValidateUnalignedLittleEndian()`.
+  //
+  // Without `raw_size` (or `*raw_size == 0`), validates decode-key invariants,
+  // lexicon bounds, and first-element / first-block-header bounds in O(1) time
+  // so `Bind()` will not abort and a non-zero decode key cannot pair with an
+  // empty buffer. With `raw_size`, also validates index blocks, main-section
+  // bounds, and lexicon-3 indices for `[0, *raw_size)` (O(1) for non-indexed
+  // arrays without lexicon-3 scans, O(*raw_size / 128) for indexed arrays, or
+  // O(*raw_size) when lexicon-3 indices need scanning).
+  static absl::Status Validate(
+      const ShrunkArrayFb* data,
+      std::optional<std::size_t> raw_size = std::nullopt) {
+    if (data == nullptr) {
+      return absl::InvalidArgumentError("ShrunkArrayFb is null");
+    }
+    if (data->key() == nullptr || data->key()->data() == nullptr) {
+      return absl::InvalidArgumentError("ShrunkArrayFb is missing key");
+    }
+    const absl::Span<const char> key_span(
+        reinterpret_cast<const char*>(data->key()->data()->Data()),
+        data->key()->data()->size());
+    const absl::Span<const char> array_span =
+        data->array() != nullptr
+            ? absl::MakeConstSpan(
+                  reinterpret_cast<const char*>(data->array()->Data()),
+                  data->array()->size())
+            : absl::Span<const char>{};
+    return ::ShrunkArray::ValidateUnalignedLittleEndian(array_span, key_span,
+                                                        raw_size);
+  }
+
+  // Runs O(1) structural validation (`Validate(data)` without `raw_size`) and
+  // returns a bound decoder. Call `Validate(data, raw_size)` for full bounds
+  // checking over `[0, raw_size)`. `data` must outlive the returned decoder.
+  static absl::StatusOr<ShrunkArrayElementDecoder> From(
+      const ShrunkArrayFb* data) {
+    if (const absl::Status status = Validate(data); !status.ok()) {
+      return status;
+    }
+    return ShrunkArrayElementDecoder(data);
+  }
+
+  // Prefer `From()` to validate `data` and avoid fatal `CHECK` aborts in
+  // `ShrunkArray::UnalignedLittleEndianReader::Bind()`.
   // `data` must not be null and must outlive this decoder.
   explicit ShrunkArrayElementDecoder(const ShrunkArrayFb* data)
       : reader_(::ShrunkArray::UnalignedLittleEndianReader::New()) {

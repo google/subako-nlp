@@ -55,7 +55,7 @@ git_override(
 # Pin gloop to a commit that exports required targets.
 git_override(
     module_name = "gloop",
-    commit = "ecf1492b40015f1958f4cf2f66a25ed0c64ddc4b",
+    commit = "22bea88fbe1a557c0da05cbd032b3e9c1cec2d5f",
     remote = "https://github.com/abseil/gloop",
 )
 

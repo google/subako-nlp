@@ -20,6 +20,7 @@
 #include <optional>
 #include <utility>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "gloop/util/coding/elias_fano/coding.h"
 #include "subako_nlp/hamlex/decoders/shrunk_array_element_decoder.h"
@@ -31,8 +32,19 @@ namespace subako_nlp::hamlex {
 // and a `ShrunkArray` of values.
 class SparseIntToIntMap {
  public:
-  // `fb` must not be null and must outlive the result.
+  // Runs O(1) structural validation on `fb` (null fields, Elias-Fano key
+  // header, and `ShrunkArray` decode-key/header bounds) and constructs the map.
+  // Call `Validate(fb)` for full linear validation of untrusted inputs.
+  // `fb` must outlive the result.
   static absl::StatusOr<SparseIntToIntMap> From(const SparseIntToIntMapFb* fb);
+
+  // Validates `fb` thoroughly: runs `elias_fano::Validate()` on `keys` and
+  // `ShrunkArrayElementDecoder::Validate()` on `values` for `[0, size())`.
+  //
+  // Complexity: O(keys bytes) for Elias-Fano validation plus O(1) (non-indexed
+  // without lexicon-3 scans), O(size() / 128) (indexed), or O(size())
+  // (lexicon-3 scan) for `values`; O(1) extra space.
+  static absl::Status Validate(const SparseIntToIntMapFb* fb);
 
   std::optional<uint64_t> operator[](uint64_t key) const {
     const std::size_t index = key_decoder_.Find(key);
