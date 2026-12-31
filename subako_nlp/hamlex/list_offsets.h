@@ -22,6 +22,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "flatbuffers/vector.h"
 #include "gloop/util/coding/elias_fano/coding.h"
 
@@ -45,9 +46,10 @@ class ListOffsets {
 
   // `elias_fano_data` must outlive the result.
   //
-  // Complexity: O(1) time and space; validates the Elias-Fano header and
-  // minimum encoded size without scanning bitvectors or index tables. Call
-  // `Validate()` for full linear validation of untrusted payloads.
+  // Complexity: O(1) time and space; validates the Elias-Fano header (including
+  // the `ONES` skip index when `bits() > kMaxBitsNoIndex`) and minimum encoded
+  // size without scanning bitvectors or index tables. Call `Validate()` for
+  // full linear validation of untrusted payloads.
   static absl::StatusOr<ListOffsets> From(absl::string_view elias_fano_data);
 
   // `elias_fano_data` must outlive the result. Returns InvalidArgumentError if
@@ -58,7 +60,9 @@ class ListOffsets {
   static absl::StatusOr<ListOffsets> From(
       const flatbuffers::Vector<uint8_t>* elias_fano_data);
 
-  // Thoroughly validates `elias_fano_data` via `elias_fano::Validate()`.
+  // Thoroughly validates `elias_fano_data` (including the header checks from
+  // `From()` and the required `ONES` skip index when `bits() >
+  // kMaxBitsNoIndex`) via `elias_fano::Validate()`.
   //
   // Complexity: O(elias_fano_data.size()) time, O(1) extra space.
   static absl::Status Validate(absl::string_view elias_fano_data);
@@ -69,13 +73,19 @@ class ListOffsets {
   explicit ListOffsets(elias_fano::Decoder&& decoder)
       : decoder_(std::move(decoder)) {}
 
-  // Given an element index, returns its corresponding span.
+  // Given an element index, returns its corresponding span, or `{0, 0}` if
+  // `id + 1 >= size()`. Uses `elias_fano::Decoder::RangesAt()` so both
+  // endpoints consult the `ONES` skip index on sparse blocks and block
+  // boundaries.
   Span Get(std::uint32_t id) const {
-    auto it = decoder_.IteratorAt(id);
-    // ++it is guaranteed to exist because there is an extra element for the
-    // final offset.
-    const std::size_t begin = *it;
-    return {begin, static_cast<std::size_t>(*(++it) - begin)};
+    Span span{0, 0};
+    decoder_.RangesAt(
+        absl::MakeConstSpan(&id, 1),
+        [&](std::uint32_t, std::uint64_t begin, std::uint64_t end) {
+          span = {static_cast<std::size_t>(begin),
+                  static_cast<std::size_t>(end - begin)};
+        });
+    return span;
   }
 
   // Returns the number of stored offsets (element count + 1).

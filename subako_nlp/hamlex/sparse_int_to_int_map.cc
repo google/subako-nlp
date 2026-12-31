@@ -39,7 +39,8 @@ absl::StatusOr<SparseIntToIntMap> SparseIntToIntMap::From(
   const absl::Span<const char> keys_span(
       reinterpret_cast<const char*>(fb->keys()->data()), fb->keys()->size());
   ABSL_RETURN_IF_ERROR(
-      ValidateEliasFanoHeaderAndMinSize(keys_span, "SparseIntToIntMap keys")
+      ValidateEliasFanoHeaderAndMinSize(keys_span, "SparseIntToIntMap keys",
+                                        elias_fano::Options::ZEROS)
           .status());
   ABSL_ASSIGN_OR_RETURN(auto key_decoder, elias_fano::Decoder::Make(keys_span));
   ABSL_ASSIGN_OR_RETURN(auto value_decoder,
@@ -56,9 +57,11 @@ absl::Status SparseIntToIntMap::Validate(const SparseIntToIntMapFb* fb) {
   }
   const absl::Span<const char> keys_span(
       reinterpret_cast<const char*>(fb->keys()->data()), fb->keys()->size());
+  ABSL_ASSIGN_OR_RETURN(
+      const elias_fano::Options opts,
+      ValidateEliasFanoHeaderAndMinSize(keys_span, "SparseIntToIntMap keys",
+                                        elias_fano::Options::ZEROS));
   ABSL_RETURN_IF_ERROR(elias_fano::Validate(keys_span));
-  ABSL_ASSIGN_OR_RETURN(const elias_fano::Options opts,
-                        elias_fano::Options::Decode(keys_span));
   return ShrunkArrayElementDecoder::Validate(fb->values(), opts.size());
 }
 

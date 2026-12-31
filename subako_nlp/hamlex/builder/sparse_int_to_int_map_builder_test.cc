@@ -16,12 +16,16 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "absl/types/span.h"
 #include "flatbuffers/flatbuffer_builder.h"
+#include "gloop/util/coding/elias_fano/coding.h"
+#include "gloop/util/coding/elias_fano/options.h"
 #include "gloop/util/task/status_matchers.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -204,6 +208,66 @@ TEST(SparseIntToIntMapTest, RejectsInvalidInputs) {
     EXPECT_THAT(SparseIntToIntMap::From(bad_fb),
                 StatusIs(absl::StatusCode::kInvalidArgument));
     EXPECT_FALSE(SparseIntToIntMap::Validate(bad_fb).ok());
+  }
+}
+
+TEST(SparseIntToIntMapTest, RequiresZerosIndexAboveMaxBitsNoIndex) {
+  auto build_keys = [](elias_fano::Options::Index index, int count) {
+    elias_fano::Encoder2 encoder(index);
+    for (int i = 0; i < count; ++i) {
+      EXPECT_TRUE(encoder.Append(static_cast<std::uint64_t>(i) * 7));
+    }
+    return encoder.FinalizeToStr();
+  };
+
+  for (const elias_fano::Options::Index index :
+       {elias_fano::Options::NONE, elias_fano::Options::ONES}) {
+    ABSL_ASSERT_OK_AND_ASSIGN(const std::string encoded_keys,
+                              build_keys(index, 100));
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const elias_fano::Options opts,
+        elias_fano::Options::Decode(absl::MakeSpan(encoded_keys)));
+    ASSERT_GT(opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto keys = fbb.CreateVector(
+        reinterpret_cast<const std::uint8_t*>(encoded_keys.data()),
+        encoded_keys.size());
+    const ShrunkArrayFbKey zero_key;
+    const auto values = CreateShrunkArrayFb(fbb, &zero_key);
+    const auto* fb = flatbuffers::GetTemporaryPointer(
+        fbb, CreateSparseIntToIntMapFb(fbb, keys, values));
+    EXPECT_THAT(SparseIntToIntMap::From(fb),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(SparseIntToIntMap::Validate(fb),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+
+  // Large key set encoded with ZEROS (and without ONES) succeeds.
+  {
+    std::vector<std::pair<uint64_t, uint64_t>> pairs;
+    for (int i = 0; i < 100; ++i) {
+      pairs.emplace_back(static_cast<uint64_t>(i) * 7, i + 1);
+    }
+    const SparseIntToIntMapBuilderResult valid = BuildSparseIntToIntMap(pairs);
+    flatbuffers::FlatBufferBuilder valid_fbb;
+    const auto* valid_fb = flatbuffers::GetTemporaryPointer(
+        valid_fbb, valid.ToFlatBuffer(valid_fbb));
+    ABSL_ASSERT_OK_AND_ASSIGN(const std::string zeros_keys,
+                              build_keys(elias_fano::Options::ZEROS, 100));
+
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto keys = fbb.CreateVector(
+        reinterpret_cast<const std::uint8_t*>(zeros_keys.data()),
+        zeros_keys.size());
+    const ShrunkArrayFbKey key = *valid_fb->values()->key();
+    const auto arr = fbb.CreateVector(valid_fb->values()->array()->data(),
+                                      valid_fb->values()->array()->size());
+    const auto values = CreateShrunkArrayFb(fbb, &key, arr);
+    const auto* fb = flatbuffers::GetTemporaryPointer(
+        fbb, CreateSparseIntToIntMapFb(fbb, keys, values));
+    EXPECT_THAT(SparseIntToIntMap::From(fb), IsOk());
+    EXPECT_THAT(SparseIntToIntMap::Validate(fb), IsOk());
   }
 }
 

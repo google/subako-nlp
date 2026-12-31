@@ -119,5 +119,76 @@ TEST(EliasFanoValidationTest, RejectsInvalidHeadersAndTruncatedBuffers) {
   }
 }
 
+TEST(EliasFanoValidationTest, EnforcesRequiredIndexesAboveMaxBitsNoIndex) {
+  auto encode = [](elias_fano::Options::Index index, int count) {
+    elias_fano::Encoder2 encoder(index);
+    for (int i = 0; i < count; ++i) {
+      EXPECT_TRUE(encoder.Append(static_cast<std::uint64_t>(i) * 10));
+    }
+    return encoder.FinalizeToStr();
+  };
+
+  // Small buffers (bits() <= kMaxBitsNoIndex) never carry skip indexes, so
+  // required index flags are accepted.
+  for (const int count : {0, 3}) {
+    ABSL_ASSERT_OK_AND_ASSIGN(const std::string small,
+                              encode(elias_fano::Options::NONE, count));
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const elias_fano::Options opts,
+        ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(small)));
+    ASSERT_LE(opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+    for (const int required :
+         {elias_fano::Options::NONE, elias_fano::Options::ONES,
+          elias_fano::Options::ZEROS, elias_fano::Options::ALL}) {
+      EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(small),
+                                                    "small", required),
+                  IsOk());
+    }
+  }
+
+  // Larger buffers (bits() > kMaxBitsNoIndex) must contain every required
+  // index flag.
+  ABSL_ASSERT_OK_AND_ASSIGN(const std::string none,
+                            encode(elias_fano::Options::NONE, 100));
+  ABSL_ASSERT_OK_AND_ASSIGN(const std::string ones,
+                            encode(elias_fano::Options::ONES, 100));
+  ABSL_ASSERT_OK_AND_ASSIGN(const std::string zeros,
+                            encode(elias_fano::Options::ZEROS, 100));
+  ABSL_ASSERT_OK_AND_ASSIGN(const std::string all,
+                            encode(elias_fano::Options::ALL, 100));
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const elias_fano::Options none_opts,
+      ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(none)));
+  ASSERT_GT(none_opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(none), "none",
+                                                elias_fano::Options::ONES),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(none), "none",
+                                                elias_fano::Options::ZEROS),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(ones), "ones",
+                                                elias_fano::Options::ONES),
+              IsOk());
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(ones), "ones",
+                                                elias_fano::Options::ZEROS),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(ones), "ones",
+                                                elias_fano::Options::ALL),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(zeros), "zeros",
+                                                elias_fano::Options::ZEROS),
+              IsOk());
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(zeros), "zeros",
+                                                elias_fano::Options::ONES),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(zeros), "zeros",
+                                                elias_fano::Options::ALL),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(ValidateEliasFanoHeaderAndMinSize(absl::MakeSpan(all), "all",
+                                                elias_fano::Options::ALL),
+              IsOk());
+}
+
 }  // namespace
 }  // namespace subako_nlp

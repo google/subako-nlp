@@ -22,8 +22,11 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "flatbuffers/vector.h"
+#include "gloop/util/coding/elias_fano/coding.h"
+#include "gloop/util/coding/elias_fano/options.h"
 #include "gloop/util/task/status_matchers.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -118,6 +121,69 @@ TEST(ListOffsetsTest, ValidateRejectsCorruptedPayload) {
   EXPECT_THAT(ListOffsets::From(corrupted), IsOk());
   EXPECT_THAT(ListOffsets::Validate(corrupted),
               StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(ListOffsetsTest, RequiresOnesIndexAboveMaxBitsNoIndex) {
+  auto encode = [](elias_fano::Options::Index index, int count) {
+    elias_fano::Encoder2 encoder(index);
+    for (int i = 0; i < count; ++i) {
+      EXPECT_TRUE(encoder.Append(static_cast<std::uint64_t>(i) * 7));
+    }
+    return encoder.FinalizeToStr();
+  };
+
+  ABSL_ASSERT_OK_AND_ASSIGN(const std::string small_none,
+                            encode(elias_fano::Options::NONE, 3));
+  ABSL_ASSERT_OK_AND_ASSIGN(
+      const elias_fano::Options small_opts,
+      elias_fano::Options::Decode(absl::MakeSpan(small_none)));
+  ASSERT_LE(small_opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+  EXPECT_THAT(ListOffsets::From(small_none), IsOk());
+  EXPECT_THAT(ListOffsets::Validate(small_none), IsOk());
+
+  for (const elias_fano::Options::Index index :
+       {elias_fano::Options::NONE, elias_fano::Options::ZEROS}) {
+    ABSL_ASSERT_OK_AND_ASSIGN(const std::string missing_ones,
+                              encode(index, 100));
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const elias_fano::Options opts,
+        elias_fano::Options::Decode(absl::MakeSpan(missing_ones)));
+    ASSERT_GT(opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+    EXPECT_THAT(ListOffsets::From(missing_ones),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(ListOffsets::Validate(missing_ones),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+
+  ABSL_ASSERT_OK_AND_ASSIGN(const std::string with_ones,
+                            encode(elias_fano::Options::ONES, 100));
+  EXPECT_THAT(ListOffsets::From(with_ones), IsOk());
+  EXPECT_THAT(ListOffsets::Validate(with_ones), IsOk());
+}
+
+TEST(ListOffsetsTest, GetHandlesBlockBoundariesLargeGapsAndOutOfRange) {
+  std::vector<std::uint64_t> values;
+  values.reserve(300);
+  values.push_back(0);
+  for (std::uint64_t i = 1; i < 300; ++i) {
+    values.push_back(1000000 + i * 3);
+  }
+  const auto built = BuildListOffsets(values);
+  ABSL_ASSERT_OK_AND_ASSIGN(const ListOffsets offsets,
+                            ListOffsets::From(built.data()));
+  EXPECT_EQ(offsets.Get(0).begin, 0u);
+  EXPECT_EQ(offsets.Get(0).size, 1000003u);
+  // kD1 - 1 (255) crosses a dense index block boundary.
+  EXPECT_EQ(offsets.Get(254).begin, values[254]);
+  EXPECT_EQ(offsets.Get(254).size, 3u);
+  EXPECT_EQ(offsets.Get(255).begin, values[255]);
+  EXPECT_EQ(offsets.Get(255).size, 3u);
+  EXPECT_EQ(offsets.Get(256).begin, values[256]);
+  EXPECT_EQ(offsets.Get(256).size, 3u);
+  EXPECT_EQ(offsets.Get(299).begin, 0u);
+  EXPECT_EQ(offsets.Get(299).size, 0u);
+  EXPECT_EQ(offsets.Get(UINT32_MAX).begin, 0u);
+  EXPECT_EQ(offsets.Get(UINT32_MAX).size, 0u);
 }
 
 }  // namespace

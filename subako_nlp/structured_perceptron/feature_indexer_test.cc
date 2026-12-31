@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -29,9 +30,12 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/types/span.h"
 #include "flatbuffers/buffer.h"
 #include "flatbuffers/flatbuffer_builder.h"
 #include "flatbuffers/vector.h"
+#include "gloop/util/coding/elias_fano/coding.h"
+#include "gloop/util/coding/elias_fano/options.h"
 #include "gloop/util/task/status_matchers.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -932,6 +936,123 @@ TEST(FeatureIndexerTest, QuantizedPartialAndEmptyCodebookValidation) {
         flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
     ABSL_ASSERT_OK(fi->status());
     EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+  }
+}
+
+TEST(FeatureIndexerTest, RequiresZerosIndexAboveMaxBitsNoIndex) {
+  auto encode_keys = [](elias_fano::Options::Index index, int count) {
+    elias_fano::Encoder2 encoder(index);
+    for (int i = 0; i < count; ++i) {
+      EXPECT_TRUE(encoder.Append(static_cast<std::uint64_t>(i) * 7));
+    }
+    return encoder.FinalizeToStr();
+  };
+
+  // Small key sets (bits() <= kMaxBitsNoIndex) are accepted without ZEROS.
+  {
+    ABSL_ASSERT_OK_AND_ASSIGN(const std::string small_keys,
+                              encode_keys(elias_fano::Options::NONE, 2));
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const elias_fano::Options opts,
+        elias_fano::Options::Decode(absl::MakeSpan(small_keys)));
+    ASSERT_LE(opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = fbb.CreateVector(
+        reinterpret_cast<const std::uint8_t*>(small_keys.data()),
+        small_keys.size());
+    const auto fb_weights =
+        CreateFeatureWeightsFloats(
+            fbb, fbb.CreateVector(std::vector<float>{1.0f, 2.0f}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+        FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_EXPECT_OK(fi->status());
+    ABSL_EXPECT_OK(fi->Validate());
+  }
+
+  // Larger key sets (bits() > kMaxBitsNoIndex) missing ZEROS are rejected in
+  // Load().
+  for (const elias_fano::Options::Index index :
+       {elias_fano::Options::NONE, elias_fano::Options::ONES}) {
+    ABSL_ASSERT_OK_AND_ASSIGN(const std::string keys, encode_keys(index, 100));
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        const elias_fano::Options opts,
+        elias_fano::Options::Decode(absl::MakeSpan(keys)));
+    ASSERT_GT(opts.bits(), elias_fano::Options::kMaxBitsNoIndex);
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = fbb.CreateVector(
+        reinterpret_cast<const std::uint8_t*>(keys.data()), keys.size());
+    const auto fb_weights = CreateFeatureWeightsFloats(
+                                fbb, fbb.CreateVector(std::vector<float>(100)))
+                                .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+        FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    EXPECT_EQ(fi->status().code(), absl::StatusCode::kInvalidArgument);
+    EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+  }
+}
+
+TEST(FeatureIndexerTest, ValidateRejectsNonFiniteWeights) {
+  for (const float bad_value : {std::numeric_limits<float>::quiet_NaN(),
+                                std::numeric_limits<float>::signaling_NaN(),
+                                std::numeric_limits<float>::infinity(),
+                                -std::numeric_limits<float>::infinity()}) {
+    {
+      flatbuffers::FlatBufferBuilder fbb;
+      const auto fb_keys = BuildFeatureKeysData(
+          std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+      const auto fb_weights =
+          CreateFeatureWeightsFloats(
+              fbb, fbb.CreateVector(std::vector<float>{1.0f, bad_value}))
+              .Union();
+      fbb.Finish(CreateFeatureIndexerData(
+          fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+          FeatureIndexerHashFunction::XXHASH32));
+      const auto fi = FeatureIndexer::New(
+          flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+      ABSL_EXPECT_OK(fi->status());
+      EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+    }
+    {
+      flatbuffers::FlatBufferBuilder fbb;
+      const auto fb_keys = BuildFeatureKeysData(
+          std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+      const auto fb_weights =
+          CreateFeatureWeightsQuantizedFixed8(
+              fbb, fbb.CreateVector(std::vector<float>{1.0f, bad_value}),
+              fbb.CreateVector(std::vector<std::uint8_t>{0, 0}))
+              .Union();
+      fbb.Finish(CreateFeatureIndexerData(
+          fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+          fb_weights, FeatureIndexerHashFunction::XXHASH32));
+      const auto fi = FeatureIndexer::New(
+          flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+      ABSL_EXPECT_OK(fi->status());
+      EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+    }
+    {
+      flatbuffers::FlatBufferBuilder fbb;
+      const auto fb_keys = BuildFeatureKeysData(
+          std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+      const auto fb_weights =
+          CreateFeatureWeightsQuantizedFixed16(
+              fbb, fbb.CreateVector(std::vector<float>{1.0f, bad_value}),
+              fbb.CreateVector(std::vector<std::uint16_t>{0, 1}))
+              .Union();
+      fbb.Finish(CreateFeatureIndexerData(
+          fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed16,
+          fb_weights, FeatureIndexerHashFunction::XXHASH32));
+      const auto fi = FeatureIndexer::New(
+          flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+      ABSL_EXPECT_OK(fi->status());
+      EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+    }
   }
 }
 

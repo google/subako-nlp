@@ -29,7 +29,8 @@
 namespace subako_nlp {
 
 absl::StatusOr<elias_fano::Options> ValidateEliasFanoHeaderAndMinSize(
-    absl::Span<const char> data, absl::string_view context) {
+    absl::Span<const char> data, absl::string_view context,
+    int required_indexes) {
   const absl::StatusOr<elias_fano::Options> opts_or =
       elias_fano::Options::Decode(data);
   if (!opts_or.ok()) {
@@ -45,6 +46,13 @@ absl::StatusOr<elias_fano::Options> ValidateEliasFanoHeaderAndMinSize(
   if ((opts.index() & ~std::size_t{elias_fano::Options::ALL}) != 0) {
     return absl::InvalidArgumentError(
         absl::StrCat(context, " has unknown Elias-Fano index flags"));
+  }
+  if (required_indexes != 0 &&
+      opts.bits() > elias_fano::Options::kMaxBitsNoIndex &&
+      !opts.has_index(required_indexes)) {
+    return absl::InvalidArgumentError(
+        absl::StrCat(context, " is missing required Elias-Fano index flags (",
+                     required_indexes, ")"));
   }
   if (opts.size() == 0 && (opts.max_value() != 0 || opts.width() != 0)) {
     return absl::InvalidArgumentError(

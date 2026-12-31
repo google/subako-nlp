@@ -50,22 +50,48 @@ class EntryListMapValueDecoder {
  public:
   using value_type = EntryListDecoder<FieldsDecoderT>;
 
+  // Returns an empty decoder (`begin() == end()`, preserving `id` so
+  // `TrieMap::operator[]` remains engaged) if `id`, its decoded offset span, a
+  // de-duplicating reference target (including self-references and chained
+  // references), or a leading varint32 is out of bounds or truncated.
+  //
+  // Requires: For untrusted inputs, callers must first run
+  // `ListOffsets::Validate()` and validate the entry-list payload; `Decode()`
+  // only checks the first entry's leading varint32, not subsequent entries or
+  // field decoder bounds.
   EntryListDecoder<FieldsDecoderT> Decode(Trie::Id id) const {
+    auto empty_decoder = [&] {
+      return EntryListDecoder{id, &fields_decoder_, FieldsMask{0}, {}};
+    };
+    if (offsets_.size() <= 1 || id >= offsets_.size() - 1) {
+      return empty_decoder();
+    }
     ListOffsets::Span span = offsets_.Get(id);
+    if (span.begin > data_.size() || span.size > data_.size() - span.begin) {
+      return empty_decoder();
+    }
     absl::string_view data = data_.substr(span.begin, span.size);
 
-    std::uint32_t first_value;
-    if (data.empty()) {
-      // Empty entry => field mask is zero.
-      first_value = 0;
-    } else {
+    std::uint32_t first_value = 0;
+    if (!data.empty()) {
       // Check if this is a de-duplicating reference.
       // References are encoded as a single varint32.
-      DecodeVarint32(&data, &first_value);
+      if (!DecodeVarint32(&data, &first_value)) {
+        return empty_decoder();
+      }
       if (data.empty()) {
+        if (first_value == id || first_value >= offsets_.size() - 1) {
+          return empty_decoder();
+        }
         span = offsets_.Get(first_value);
+        if (span.begin > data_.size() ||
+            span.size > data_.size() - span.begin) {
+          return empty_decoder();
+        }
         data = data_.substr(span.begin, span.size);
-        DecodeVarint32(&data, &first_value);
+        if (!DecodeVarint32(&data, &first_value) || data.empty()) {
+          return empty_decoder();
+        }
       }
     }
 
@@ -73,7 +99,9 @@ class EntryListMapValueDecoder {
                             data};
   }
 
-  // Requires: All Span arguments outlive this decoder.
+  // Requires: All Span arguments outlive this decoder. Only runs O(1) header
+  // checks via `ListOffsets::From()`; call `ListOffsets::Validate()` and
+  // validate `data` separately for untrusted inputs.
   static absl::StatusOr<EntryListMapValueDecoder<FieldsDecoderT>> From(
       FieldsDecoderT&& fields_decoder, absl::string_view data,
       absl::string_view elias_fano_data_offsets) {

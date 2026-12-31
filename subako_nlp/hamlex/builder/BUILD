@@ -243,7 +243,10 @@ cc_test(
         "//subako_nlp/testing:subako_nlp_test_main",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
+        "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
     ],
 )
 

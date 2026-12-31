@@ -24,14 +24,18 @@ namespace subako_nlp {
 
 // Validates the Elias-Fano header, version (`VERSION3`), index flags, empty
 // array invariants, and minimum buffer size in 64-bit arithmetic, returning
-// the decoded `elias_fano::Options` on success.
+// the decoded `elias_fano::Options` on success. When `required_indexes` is
+// non-zero and `opts.bits() > elias_fano::Options::kMaxBitsNoIndex`, requires
+// all bits in `required_indexes` (e.g. `elias_fano::Options::ONES` or
+// `elias_fano::Options::ZEROS`) to be set.
 //
 // Complexity: O(1) time and O(1) space. Does not scan bitvectors or dense /
 // sparse index tables; call `elias_fano::Validate()` for full linear
 // validation of untrusted payloads.
 absl::StatusOr<elias_fano::Options> ValidateEliasFanoHeaderAndMinSize(
     absl::Span<const char> data,
-    absl::string_view context = "Elias-Fano buffer");
+    absl::string_view context = "Elias-Fano buffer",
+    int required_indexes = elias_fano::Options::NONE);
 
 }  // namespace subako_nlp
 

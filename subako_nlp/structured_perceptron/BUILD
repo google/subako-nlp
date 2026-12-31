@@ -73,6 +73,7 @@ cc_library(
         "@flatbuffers",
         "@gloop//gloop/strings:numbers",
         "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
         "@gloop//gloop/util/hash:farmhash",
         "@gloop//gloop/util/status:ret_check",
         "@xxhash",
@@ -96,7 +97,10 @@ cc_test(
         "@abseil-cpp//absl/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
+        "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
     ],
 )
 

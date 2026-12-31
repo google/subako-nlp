@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -272,6 +273,107 @@ TEST(EntryListTrieTest, FromFlatBufferMisalignedTrieDataReturnsError) {
           *fb, TestFieldsDecoder{SingleByteDecoder<char>{}}));
   EXPECT_EQ(entry_list_trie.size(), 3);
 #endif
+}
+
+TEST(EntryListTrieTest, DecodeReturnsEmptyForOutOfBoundsAndMalformedEntries) {
+  auto expect_empty = [](const auto& decoded) {
+    EXPECT_EQ(decoded.begin(), decoded.end());
+  };
+
+  // Out-of-range trie IDs (e.g. from unvalidated Marisa rank tables).
+  {
+    const auto components = MakeValidEntryListComponents();
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder,
+        EntryListMapValueDecoder<TestFieldsDecoder>::From(
+            TestFieldsDecoder{SingleByteDecoder<char>{}},
+            components.entries_data, components.list_offsets_data.data()));
+    expect_empty(decoder.Decode(3));
+    expect_empty(decoder.Decode(std::numeric_limits<std::uint32_t>::max()));
+  }
+
+  // Single sentinel offset (zero entries).
+  {
+    const auto offsets = BuildListOffsets({0});
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder,
+        EntryListMapValueDecoder<TestFieldsDecoder>::From(
+            TestFieldsDecoder{SingleByteDecoder<char>{}}, "", offsets.data()));
+    expect_empty(decoder.Decode(0));
+  }
+
+  // Offset span extending past `data_` or starting past `data_`.
+  {
+    const auto offsets = BuildListOffsets({0, 10, 12});
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder, EntryListMapValueDecoder<TestFieldsDecoder>::From(
+                          TestFieldsDecoder{SingleByteDecoder<char>{}}, "ab",
+                          offsets.data()));
+    expect_empty(decoder.Decode(0));
+    expect_empty(decoder.Decode(1));
+  }
+
+  // De-duplicating reference targeting an out-of-range ID.
+  {
+    std::string entry;
+    EncodeVarint32(&entry, 99);
+    const auto offsets = BuildListOffsets({0, entry.size()});
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder, EntryListMapValueDecoder<TestFieldsDecoder>::From(
+                          TestFieldsDecoder{SingleByteDecoder<char>{}}, entry,
+                          offsets.data()));
+    expect_empty(decoder.Decode(0));
+  }
+
+  // De-duplicating reference targeting an out-of-bounds span.
+  {
+    std::string entry;
+    EncodeVarint32(&entry, 1);
+    const auto offsets = BuildListOffsets({0, entry.size(), 100});
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder, EntryListMapValueDecoder<TestFieldsDecoder>::From(
+                          TestFieldsDecoder{SingleByteDecoder<char>{}}, entry,
+                          offsets.data()));
+    expect_empty(decoder.Decode(0));
+  }
+
+  // Truncated leading varint32 (direct and via de-duplicating reference).
+  {
+    std::string data;
+    EncodeVarint32(&data, 1);
+    const std::size_t ref_end = data.size();
+    data.push_back(static_cast<char>(0x80));
+    const auto offsets = BuildListOffsets({0, ref_end, data.size()});
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder, EntryListMapValueDecoder<TestFieldsDecoder>::From(
+                          TestFieldsDecoder{SingleByteDecoder<char>{}}, data,
+                          offsets.data()));
+    expect_empty(decoder.Decode(0));
+    expect_empty(decoder.Decode(1));
+  }
+
+  // Self-referencing and chained de-duplicating references (including a target
+  // whose single varint32 is 0, and a reference to an empty slice).
+  {
+    const auto offsets = BuildListOffsets({0, 1, 2, 3, 3});
+    const std::string data("\x00\x02\x04", 3);
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder, EntryListMapValueDecoder<TestFieldsDecoder>::From(
+                          TestFieldsDecoder{SingleByteDecoder<char>{}}, data,
+                          offsets.data()));
+    expect_empty(decoder.Decode(0));  // self-reference (0 -> 0)
+    expect_empty(decoder.Decode(1));  // chained reference (1 -> 2 -> 4)
+  }
+  {
+    const auto offsets = BuildListOffsets({0, 1, 2, 3, 3});
+    const std::string data("\x01\x00\x03", 3);
+    ABSL_ASSERT_OK_AND_ASSIGN(
+        auto decoder, EntryListMapValueDecoder<TestFieldsDecoder>::From(
+                          TestFieldsDecoder{SingleByteDecoder<char>{}}, data,
+                          offsets.data()));
+    expect_empty(decoder.Decode(0));  // chained reference with zero varint
+    expect_empty(decoder.Decode(2));  // reference to empty slice
+  }
 }
 
 }  // namespace

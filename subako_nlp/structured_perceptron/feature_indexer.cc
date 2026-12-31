@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <memory>
 #include <new>
@@ -30,10 +31,13 @@
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "flatbuffers/base.h"
 #include "flatbuffers/vector.h"
 #include "gloop/strings/numbers.h"
 #include "gloop/util/coding/elias_fano/coding.h"
+#include "gloop/util/coding/elias_fano/options.h"
 #include "gloop/util/status/ret_check.h"
 #include "subako_nlp/int_encoding/elias_fano_validation.h"
 #include "subako_nlp/structured_perceptron/feature.h"
@@ -176,6 +180,24 @@ absl::Status ValidateWeights(const FeatureIndexerData& fi_data,
   return absl::InvalidArgumentError(
       absl::StrCat("Unsupported weights_data type: ",
                    static_cast<int>(fi_data.weights_type())));
+}
+
+absl::Status ValidateFiniteFloats(const flatbuffers::Vector<float>* values,
+                                  absl::string_view label) {
+  static_assert(sizeof(float) == sizeof(std::uint32_t));
+  // Inspect raw little-endian IEEE-754 exponent bits rather than calling
+  // `std::isfinite()` so `-ffast-math` / `-ffinite-math-only` cannot fold the
+  // check away and signaling NaNs are not loaded into FP registers.
+  const std::uint8_t* raw = values->Data();
+  for (std::uint32_t i = 0; i < values->size(); ++i) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, raw + std::size_t{i} * sizeof(bits), sizeof(bits));
+    if ((flatbuffers::EndianScalar(bits) & 0x7f800000u) == 0x7f800000u) {
+      return absl::InvalidArgumentError(
+          absl::StrCat(label, " contains non-finite value at index ", i));
+    }
+  }
+  return absl::OkStatus();
 }
 
 template <typename T>
@@ -354,7 +376,8 @@ absl::Status FeatureIndexer::Load(
   const absl::Span<const char> keys_span(
       reinterpret_cast<const char*>(keys_data->data()), keys_data->size());
   ABSL_RETURN_IF_ERROR(
-      ValidateEliasFanoHeaderAndMinSize(keys_span, "FeatureIndexerData.keys")
+      ValidateEliasFanoHeaderAndMinSize(keys_span, "FeatureIndexerData.keys",
+                                        elias_fano::Options::ZEROS)
           .status());
   ABSL_ASSIGN_OR_RETURN(elias_fano::Decoder decoder,
                         elias_fano::Decoder::Make(keys_span));
@@ -390,15 +413,24 @@ absl::Status FeatureIndexer::Validate() const {
   ABSL_RETURN_IF_ERROR(elias_fano::Validate(absl::MakeSpan(
       reinterpret_cast<const char*>(keys_data->data()), keys_data->size())));
   switch (feature_indexer_data_->weights_type()) {
-    case FeatureWeightsData::FeatureWeightsQuantizedFixed8:
-      return ValidateQuantizedWeightIndices(
-          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed8(),
-          1u << 8);
-    case FeatureWeightsData::FeatureWeightsQuantizedFixed16:
-      return ValidateQuantizedWeightIndices(
-          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed16(),
-          1u << 16);
     case FeatureWeightsData::FeatureWeightsFloats:
+      return ValidateFiniteFloats(
+          feature_indexer_data_->weights_as_FeatureWeightsFloats()->weights(),
+          "FeatureWeightsFloats weights");
+    case FeatureWeightsData::FeatureWeightsQuantizedFixed8: {
+      const auto* data =
+          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed8();
+      ABSL_RETURN_IF_ERROR(ValidateFiniteFloats(
+          data->codebook(), "FeatureWeightsQuantizedFixed8 codebook"));
+      return ValidateQuantizedWeightIndices(data, 1u << 8);
+    }
+    case FeatureWeightsData::FeatureWeightsQuantizedFixed16: {
+      const auto* data =
+          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed16();
+      ABSL_RETURN_IF_ERROR(ValidateFiniteFloats(
+          data->codebook(), "FeatureWeightsQuantizedFixed16 codebook"));
+      return ValidateQuantizedWeightIndices(data, 1u << 16);
+    }
     case FeatureWeightsData::NONE:
       return absl::OkStatus();
   }

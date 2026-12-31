@@ -161,10 +161,12 @@ class BaseFeatureIndexer {
 // Immutable feature indexer backed by a `FeatureIndexerData` flatbuffer.
 class FeatureIndexer : public BaseFeatureIndexer {
  public:
-  // Runs O(1) structural checks (plus lookup cache validation when present)
-  // without scanning Elias-Fano keys or quantized weight indices. Callers must
-  // check `status()`, and call `Validate()` before using on untrusted inputs.
-  // `feature_indexer_data` must not be freed until the destructor is called.
+  // Runs O(1) structural checks (including requiring the Elias-Fano `ZEROS`
+  // skip index when `bits() > kMaxBitsNoIndex`, plus lookup cache validation
+  // when present) without scanning Elias-Fano keys, float weights, or quantized
+  // codebooks/indices. Callers must check `status()`, and call `Validate()`
+  // before using on untrusted inputs. `feature_indexer_data` must not be freed
+  // until the destructor is called.
   static std::unique_ptr<FeatureIndexer> New(
       const FeatureIndexerData* feature_indexer_data);
   ~FeatureIndexer() override = default;
@@ -191,12 +193,14 @@ class FeatureIndexer : public BaseFeatureIndexer {
   absl::Status status() const final { return status_; }
 
   // Thoroughly validates the Elias-Fano keys payload via
-  // `elias_fano::Validate()` and verifies quantized weight indices against
+  // `elias_fano::Validate()`, verifies that float weights or quantized codebook
+  // entries are finite, and verifies quantized weight indices against
   // smaller-than-max codebooks (in addition to the O(1) structural checks run
   // during `Load()`).
   //
-  // Complexity: O(keys.size()) time (plus O(num_keys) for partial codebooks),
-  // O(1) extra space.
+  // Complexity: O(keys.size()) time plus O(num_keys) for float weights or
+  // partial codebooks and O(codebook.size()) for quantized codebooks; O(1)
+  // extra space.
   absl::Status Validate() const final;
   // Returns the number of weights in the given indexer data.
   static std::size_t GetNumWeights(const FeatureIndexerData& fi_data);
