@@ -35,6 +35,7 @@
 #include "gloop/strings/numbers.h"
 #include "gloop/util/coding/elias_fano/coding.h"
 #include "gloop/util/status/ret_check.h"
+#include "subako_nlp/int_encoding/elias_fano_validation.h"
 #include "subako_nlp/structured_perceptron/feature.h"
 #include "subako_nlp/structured_perceptron/feature_indexer.lite.fbs.h"
 
@@ -113,6 +114,86 @@ std::unique_ptr<FeatureIndexer> FeatureIndexer::New(
 }
 
 namespace {
+
+bool IsValidHashFunction(FeatureIndexerHashFunction hash_fn) {
+  switch (hash_fn) {
+    case FeatureIndexerHashFunction::FARMHASH32:
+    case FeatureIndexerHashFunction::XXHASH32:
+    case FeatureIndexerHashFunction::XXHASH3_32:
+      return true;
+  }
+  return false;
+}
+
+absl::Status ValidateWeights(const FeatureIndexerData& fi_data,
+                             std::size_t num_keys) {
+  switch (fi_data.weights_type()) {
+    case FeatureWeightsData::FeatureWeightsFloats: {
+      const auto* data = fi_data.weights_as_FeatureWeightsFloats();
+      if (data == nullptr || data->weights() == nullptr) {
+        return absl::InvalidArgumentError(
+            "FeatureWeightsFloats weights is null");
+      }
+      RET_CHECK_EQ(data->weights()->size(), num_keys);
+      return absl::OkStatus();
+    }
+    case FeatureWeightsData::FeatureWeightsQuantizedFixed8: {
+      const auto* data = fi_data.weights_as_FeatureWeightsQuantizedFixed8();
+      if (data == nullptr || data->weight_indices() == nullptr ||
+          data->codebook() == nullptr) {
+        return absl::InvalidArgumentError(
+            "FeatureWeightsQuantizedFixed8 weight_indices or codebook is null");
+      }
+      RET_CHECK_EQ(data->weight_indices()->size(), num_keys);
+      RET_CHECK_LE(data->codebook()->size(), 1u << 8);
+      if (num_keys > 0 && data->codebook()->empty()) {
+        return absl::InvalidArgumentError(
+            "FeatureWeightsQuantizedFixed8 codebook is empty for non-empty "
+            "weights");
+      }
+      return absl::OkStatus();
+    }
+    case FeatureWeightsData::FeatureWeightsQuantizedFixed16: {
+      const auto* data = fi_data.weights_as_FeatureWeightsQuantizedFixed16();
+      if (data == nullptr || data->weight_indices() == nullptr ||
+          data->codebook() == nullptr) {
+        return absl::InvalidArgumentError(
+            "FeatureWeightsQuantizedFixed16 weight_indices or codebook is "
+            "null");
+      }
+      RET_CHECK_EQ(data->weight_indices()->size(), num_keys);
+      RET_CHECK_LE(data->codebook()->size(), 1u << 16);
+      if (num_keys > 0 && data->codebook()->empty()) {
+        return absl::InvalidArgumentError(
+            "FeatureWeightsQuantizedFixed16 codebook is empty for non-empty "
+            "weights");
+      }
+      return absl::OkStatus();
+    }
+    case FeatureWeightsData::NONE:
+      return absl::InvalidArgumentError("weights_data type is NONE");
+  }
+  return absl::InvalidArgumentError(
+      absl::StrCat("Unsupported weights_data type: ",
+                   static_cast<int>(fi_data.weights_type())));
+}
+
+template <typename T>
+absl::Status ValidateQuantizedWeightIndices(const T* data,
+                                            std::size_t max_codebook_size) {
+  const std::size_t codebook_size = data->codebook()->size();
+  if (codebook_size >= max_codebook_size) {
+    return absl::OkStatus();
+  }
+  for (const auto weight_index : *data->weight_indices()) {
+    if (weight_index >= codebook_size) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("Quantized weight index ", weight_index,
+                       " out of range for codebook size ", codebook_size));
+    }
+  }
+  return absl::OkStatus();
+}
 
 bool HasQuantizedWeights(const FeatureIndexerData& data) {
   return data.weights_type() ==
@@ -262,39 +343,24 @@ absl::Status FeatureIndexer::Load(
   feature_indexer_data_ = feature_indexer_data;
   RET_CHECK_NE(feature_indexer_data, nullptr);
 
+  if (!IsValidHashFunction(feature_indexer_data_->hash_fn())) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Unsupported FeatureIndexerHashFunction: ",
+                     static_cast<int>(feature_indexer_data_->hash_fn())));
+  }
+
   const auto* keys_data = feature_indexer_data_->keys();
   RET_CHECK_NE(keys_data, nullptr);
-  ABSL_ASSIGN_OR_RETURN(
-      decoder_,
-      elias_fano::Decoder::Make(absl::MakeSpan(
-          reinterpret_cast<const char*>(feature_indexer_data_->keys()->data()),
-          feature_indexer_data_->keys()->size())));
+  const absl::Span<const char> keys_span(
+      reinterpret_cast<const char*>(keys_data->data()), keys_data->size());
+  ABSL_RETURN_IF_ERROR(
+      ValidateEliasFanoHeaderAndMinSize(keys_span, "FeatureIndexerData.keys")
+          .status());
+  ABSL_ASSIGN_OR_RETURN(elias_fano::Decoder decoder,
+                        elias_fano::Decoder::Make(keys_span));
 
-  const std::size_t num_keys = decoder_->size();
-  switch (feature_indexer_data_->weights_type()) {
-    case FeatureWeightsData::FeatureWeightsFloats: {
-      const auto* data =
-          feature_indexer_data_->weights_as_FeatureWeightsFloats();
-      RET_CHECK_EQ(data->weights()->size(), num_keys);
-      break;
-    }
-    case FeatureWeightsData::FeatureWeightsQuantizedFixed8: {
-      const auto* data =
-          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed8();
-      RET_CHECK_EQ(data->weight_indices()->size(), num_keys);
-      RET_CHECK_EQ(data->codebook()->size(), 1 << 8);
-      break;
-    }
-    case FeatureWeightsData::FeatureWeightsQuantizedFixed16: {
-      const auto* data =
-          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed16();
-      RET_CHECK_EQ(data->weight_indices()->size(), num_keys);
-      RET_CHECK_EQ(data->codebook()->size(), 1 << 16);
-      break;
-    }
-    case FeatureWeightsData::NONE:
-      return absl::InvalidArgumentError("weights_data type is NONE");
-  }
+  const std::size_t num_keys = decoder.size();
+  ABSL_RETURN_IF_ERROR(ValidateWeights(*feature_indexer_data_, num_keys));
 
   if (const auto* lookup_cache = feature_indexer_data_->lookup_cache();
       lookup_cache != nullptr) {
@@ -314,7 +380,31 @@ absl::Status FeatureIndexer::Load(
     }
   }
 
+  decoder_.emplace(std::move(decoder));
   return absl::OkStatus();
+}
+
+absl::Status FeatureIndexer::Validate() const {
+  ABSL_RETURN_IF_ERROR(status_);
+  const auto* keys_data = feature_indexer_data_->keys();
+  ABSL_RETURN_IF_ERROR(elias_fano::Validate(absl::MakeSpan(
+      reinterpret_cast<const char*>(keys_data->data()), keys_data->size())));
+  switch (feature_indexer_data_->weights_type()) {
+    case FeatureWeightsData::FeatureWeightsQuantizedFixed8:
+      return ValidateQuantizedWeightIndices(
+          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed8(),
+          1u << 8);
+    case FeatureWeightsData::FeatureWeightsQuantizedFixed16:
+      return ValidateQuantizedWeightIndices(
+          feature_indexer_data_->weights_as_FeatureWeightsQuantizedFixed16(),
+          1u << 16);
+    case FeatureWeightsData::FeatureWeightsFloats:
+    case FeatureWeightsData::NONE:
+      return absl::OkStatus();
+  }
+  return absl::InvalidArgumentError(
+      absl::StrCat("Unsupported weights_data type: ",
+                   static_cast<int>(feature_indexer_data_->weights_type())));
 }
 
 std::size_t FeatureIndexer::lookup_cache_size() const {
@@ -382,19 +472,26 @@ std::size_t FeatureIndexer::GetNumWeights(const FeatureIndexerData& fi_data) {
   switch (fi_data.weights_type()) {
     case FeatureWeightsData::FeatureWeightsFloats: {
       const auto* data = fi_data.weights_as_FeatureWeightsFloats();
-      return data->weights()->size();
+      return data != nullptr && data->weights() != nullptr
+                 ? data->weights()->size()
+                 : 0;
     }
     case FeatureWeightsData::FeatureWeightsQuantizedFixed8: {
       const auto* data = fi_data.weights_as_FeatureWeightsQuantizedFixed8();
-      return data->weight_indices()->size();
+      return data != nullptr && data->weight_indices() != nullptr
+                 ? data->weight_indices()->size()
+                 : 0;
     }
     case FeatureWeightsData::FeatureWeightsQuantizedFixed16: {
       const auto* data = fi_data.weights_as_FeatureWeightsQuantizedFixed16();
-      return data->weight_indices()->size();
+      return data != nullptr && data->weight_indices() != nullptr
+                 ? data->weight_indices()->size()
+                 : 0;
     }
     case FeatureWeightsData::NONE:
       return 0;
   }
+  return 0;
 }
 
 namespace {

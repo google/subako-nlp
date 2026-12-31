@@ -23,6 +23,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
+#include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
@@ -596,6 +597,342 @@ TEST(FeatureIndexersArrayTest, MixedCachedAndUncached) {
   EXPECT_EQ((*array)[2].idFromFingerprint(0),
             IndexedFloatFeature::kInvalidIndex);
   EXPECT_EQ((*array)[2].idFromFingerprint(10), 0u);
+}
+
+TEST(FeatureIndexerTest, RejectsInvalidEnumsNullVectorsAndMalformedKeys) {
+  // Unknown hash_fn enum value.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsFloats(
+            fbb, fbb.CreateVector(std::vector<float>{1.0f, 2.0f}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+        static_cast<FeatureIndexerHashFunction>(99)));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    EXPECT_NOT_OK(fi->status());
+    EXPECT_NOT_OK(fi->Validate());
+    EXPECT_EQ(fi->size(), 0u);
+  }
+
+  // Unknown weights_type union value.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, static_cast<FeatureWeightsData>(99),
+        flatbuffers::Offset<void>(), FeatureIndexerHashFunction::XXHASH32));
+    const auto* data =
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+    EXPECT_EQ(FeatureIndexer::GetNumWeights(*data), 0u);
+    const auto fi = FeatureIndexer::New(data);
+    EXPECT_NOT_OK(fi->status());
+  }
+
+  // Non-NONE weights_type with null union table pointer.
+  for (const auto weights_type :
+       {FeatureWeightsData::FeatureWeightsFloats,
+        FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        FeatureWeightsData::FeatureWeightsQuantizedFixed16}) {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    fbb.Finish(CreateFeatureIndexerData(fbb, fb_keys, weights_type,
+                                        flatbuffers::Offset<void>(),
+                                        FeatureIndexerHashFunction::XXHASH32));
+    const auto* data =
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+    EXPECT_EQ(FeatureIndexer::GetNumWeights(*data), 0u);
+    const auto fi = FeatureIndexer::New(data);
+    EXPECT_NOT_OK(fi->status());
+    EXPECT_EQ(fi->size(), 0u);
+  }
+
+  // Null weights vector in FeatureWeightsFloats.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    const auto fb_weights = CreateFeatureWeightsFloats(fbb, 0).Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+        FeatureIndexerHashFunction::XXHASH32));
+    const auto* data =
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+    EXPECT_EQ(FeatureIndexer::GetNumWeights(*data), 0u);
+    const auto fi = FeatureIndexer::New(data);
+    EXPECT_EQ(fi->status().code(), absl::StatusCode::kInvalidArgument);
+    EXPECT_EQ(fi->size(), 0u);
+  }
+
+  // Null codebook or weight_indices in QuantizedFixed8 / QuantizedFixed16.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed8(
+            fbb, /*codebook=*/0,
+            fbb.CreateVector(std::vector<std::uint8_t>{0, 1}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    EXPECT_NOT_OK(FeatureIndexer::New(flatbuffers::GetRoot<FeatureIndexerData>(
+                                          fbb.GetBufferPointer()))
+                      ->status());
+  }
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed8(
+            fbb, fbb.CreateVector(std::vector<float>(256, 0.0f)),
+            /*weight_indices=*/0)
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto* data =
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+    EXPECT_EQ(FeatureIndexer::GetNumWeights(*data), 0u);
+    EXPECT_NOT_OK(FeatureIndexer::New(data)->status());
+  }
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{1, 2}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed16(
+            fbb, /*codebook=*/0,
+            fbb.CreateVector(std::vector<std::uint16_t>{0, 1}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed16,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    EXPECT_NOT_OK(FeatureIndexer::New(flatbuffers::GetRoot<FeatureIndexerData>(
+                                          fbb.GetBufferPointer()))
+                      ->status());
+  }
+
+  // Unsupported Elias-Fano version in keys rejected in O(1) by Load().
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    std::vector<std::uint8_t> v1_keys(64, 0);
+    v1_keys[0] = 1;
+    const auto fb_keys = fbb.CreateVector(v1_keys);
+    const auto fb_weights =
+        CreateFeatureWeightsFloats(fbb, fbb.CreateVector(std::vector<float>{}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+        FeatureIndexerHashFunction::XXHASH32));
+    EXPECT_NOT_OK(FeatureIndexer::New(flatbuffers::GetRoot<FeatureIndexerData>(
+                                          fbb.GetBufferPointer()))
+                      ->status());
+  }
+}
+
+TEST(FeatureIndexerTest, ValidateChecksEliasFanoKeysPayload) {
+  std::vector<std::uint32_t> keys;
+  std::vector<float> weights;
+  for (std::uint32_t i = 0; i < 400; ++i) {
+    keys.push_back(i * 17 + 1);
+    weights.push_back(static_cast<float>(i));
+  }
+
+  flatbuffers::FlatBufferBuilder fbb;
+  const auto fb_keys = BuildFeatureKeysData(keys, fbb);
+  const auto fb_weights =
+      CreateFeatureWeightsFloats(fbb, fbb.CreateVector(weights)).Union();
+  fbb.Finish(CreateFeatureIndexerData(
+      fbb, fb_keys, FeatureWeightsData::FeatureWeightsFloats, fb_weights,
+      FeatureIndexerHashFunction::XXHASH32));
+
+  const auto* valid_data =
+      flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer());
+  const auto valid_fi = FeatureIndexer::New(valid_data);
+  ABSL_ASSERT_OK(valid_fi->status());
+  ABSL_EXPECT_OK(valid_fi->Validate());
+
+  // Corrupt bitvector/index bytes inside keys while preserving header & length.
+  std::vector<std::uint8_t> corrupted_keys(valid_data->keys()->begin(),
+                                           valid_data->keys()->end());
+  ASSERT_GT(corrupted_keys.size(), 16u);
+  for (std::size_t i = 10; i < corrupted_keys.size(); ++i) {
+    corrupted_keys[i] = 0;
+  }
+  flatbuffers::FlatBufferBuilder corrupted_fbb;
+  const auto corrupted_fb_keys = corrupted_fbb.CreateVector(corrupted_keys);
+  const auto corrupted_fb_weights =
+      CreateFeatureWeightsFloats(corrupted_fbb,
+                                 corrupted_fbb.CreateVector(weights))
+          .Union();
+  corrupted_fbb.Finish(CreateFeatureIndexerData(
+      corrupted_fbb, corrupted_fb_keys,
+      FeatureWeightsData::FeatureWeightsFloats, corrupted_fb_weights,
+      FeatureIndexerHashFunction::XXHASH32));
+  const auto corrupted_fi =
+      FeatureIndexer::New(flatbuffers::GetRoot<FeatureIndexerData>(
+          corrupted_fbb.GetBufferPointer()));
+  ABSL_EXPECT_OK(corrupted_fi->status());
+  EXPECT_NOT_OK(corrupted_fi->Validate());
+}
+
+TEST(FeatureIndexerTest, QuantizedPartialAndEmptyCodebookValidation) {
+  // Empty quantized Fixed8 and Fixed16 indexers (0 keys, 0 codebook) are valid.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{}, fbb);
+    const auto fb_weights = CreateFeatureWeightsQuantizedFixed8(
+                                fbb, fbb.CreateVector(std::vector<float>{}),
+                                fbb.CreateVector(std::vector<std::uint8_t>{}))
+                                .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_EXPECT_OK(fi->status());
+    ABSL_EXPECT_OK(fi->Validate());
+    EXPECT_EQ(fi->size(), 0u);
+  }
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{}, fbb);
+    const auto fb_weights = CreateFeatureWeightsQuantizedFixed16(
+                                fbb, fbb.CreateVector(std::vector<float>{}),
+                                fbb.CreateVector(std::vector<std::uint16_t>{}))
+                                .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed16,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_EXPECT_OK(fi->status());
+    ABSL_EXPECT_OK(fi->Validate());
+    EXPECT_EQ(fi->size(), 0u);
+  }
+
+  // Partial codebook (< 1 << 8 / < 1 << 16) with valid indices loads and
+  // validates.
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed8(
+            fbb, fbb.CreateVector(std::vector<float>{-1.5f, 2.5f}),
+            fbb.CreateVector(std::vector<std::uint8_t>{0, 1}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_ASSERT_OK(fi->status());
+    ABSL_EXPECT_OK(fi->Validate());
+    EXPECT_FLOAT_EQ(fi->GetWeight(0), -1.5f);
+    EXPECT_FLOAT_EQ(fi->GetWeight(1), 2.5f);
+  }
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed16(
+            fbb, fbb.CreateVector(std::vector<float>{-1.5f, 2.5f}),
+            fbb.CreateVector(std::vector<std::uint16_t>{1, 0}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed16,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_ASSERT_OK(fi->status());
+    ABSL_EXPECT_OK(fi->Validate());
+    EXPECT_FLOAT_EQ(fi->GetWeight(0), 2.5f);
+    EXPECT_FLOAT_EQ(fi->GetWeight(1), -1.5f);
+  }
+
+  // Empty codebook with non-empty weights is rejected in Load().
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{10}, fbb);
+    const auto fb_weights = CreateFeatureWeightsQuantizedFixed8(
+                                fbb, fbb.CreateVector(std::vector<float>{}),
+                                fbb.CreateVector(std::vector<std::uint8_t>{0}))
+                                .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    EXPECT_NOT_OK(FeatureIndexer::New(flatbuffers::GetRoot<FeatureIndexerData>(
+                                          fbb.GetBufferPointer()))
+                      ->status());
+  }
+
+  // Oversized codebook (> 1 << 8) is rejected in Load().
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{10}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed8(
+            fbb, fbb.CreateVector(std::vector<float>(257, 0.0f)),
+            fbb.CreateVector(std::vector<std::uint8_t>{0}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    EXPECT_NOT_OK(FeatureIndexer::New(flatbuffers::GetRoot<FeatureIndexerData>(
+                                          fbb.GetBufferPointer()))
+                      ->status());
+  }
+
+  // Partial codebook with out-of-range weight index is rejected by Validate().
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed8(
+            fbb, fbb.CreateVector(std::vector<float>{-1.5f, 2.5f}),
+            fbb.CreateVector(std::vector<std::uint8_t>{0, 2}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed8,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_ASSERT_OK(fi->status());
+    EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+  }
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    const auto fb_keys = BuildFeatureKeysData(
+        std::vector<IndexedFloatFeature::IndexType>{10, 20}, fbb);
+    const auto fb_weights =
+        CreateFeatureWeightsQuantizedFixed16(
+            fbb, fbb.CreateVector(std::vector<float>{-1.5f, 2.5f}),
+            fbb.CreateVector(std::vector<std::uint16_t>{0, 2}))
+            .Union();
+    fbb.Finish(CreateFeatureIndexerData(
+        fbb, fb_keys, FeatureWeightsData::FeatureWeightsQuantizedFixed16,
+        fb_weights, FeatureIndexerHashFunction::XXHASH32));
+    const auto fi = FeatureIndexer::New(
+        flatbuffers::GetRoot<FeatureIndexerData>(fbb.GetBufferPointer()));
+    ABSL_ASSERT_OK(fi->status());
+    EXPECT_EQ(fi->Validate().code(), absl::StatusCode::kInvalidArgument);
+  }
 }
 
 }  // namespace subako_nlp

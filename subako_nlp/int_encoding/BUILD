@@ -81,3 +81,32 @@ cc_test(
         "@abseil-cpp//absl/strings:string_view",
     ],
 )
+
+cc_library(
+    name = "elias_fano_validation",
+    srcs = ["elias_fano_validation.cc"],
+    hdrs = ["elias_fano_validation.h"],
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
+    ],
+)
+
+cc_test(
+    name = "elias_fano_validation_test",
+    srcs = ["elias_fano_validation_test.cc"],
+    deps = [
+        ":elias_fano_validation",
+        "//subako_nlp/testing:subako_nlp_test_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/types:span",
+        "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
+    ],
+)

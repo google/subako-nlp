@@ -114,6 +114,10 @@ class BaseFeatureIndexer {
   // Current status.
   virtual absl::Status status() const = 0;
 
+  // Runs full linear payload validation (e.g. `elias_fano::Validate()` on
+  // encoded keys for immutable indexers).
+  virtual absl::Status Validate() const { return status(); }
+
   // Feature index from feature key.
   IndexedFloatFeature::IndexType id(absl::string_view key) const {
     return idFromFingerprint(Fingerprint(hash_fn_, key));
@@ -157,12 +161,17 @@ class BaseFeatureIndexer {
 // Immutable feature indexer backed by a `FeatureIndexerData` flatbuffer.
 class FeatureIndexer : public BaseFeatureIndexer {
  public:
+  // Runs O(1) structural checks (plus lookup cache validation when present)
+  // without scanning Elias-Fano keys or quantized weight indices. Callers must
+  // check `status()`, and call `Validate()` before using on untrusted inputs.
   // `feature_indexer_data` must not be freed until the destructor is called.
   static std::unique_ptr<FeatureIndexer> New(
       const FeatureIndexerData* feature_indexer_data);
   ~FeatureIndexer() override = default;
 
-  std::size_t size() const final { return decoder_->size(); }
+  std::size_t size() const final {
+    return status_.ok() && decoder_.has_value() ? decoder_->size() : 0;
+  }
 
   // Returns the dot product with `fv`.
   float Dot(absl::Span<const IndexedFloatFeature> fv) const final;
@@ -180,6 +189,15 @@ class FeatureIndexer : public BaseFeatureIndexer {
   bool IsQuantized() const;
 
   absl::Status status() const final { return status_; }
+
+  // Thoroughly validates the Elias-Fano keys payload via
+  // `elias_fano::Validate()` and verifies quantized weight indices against
+  // smaller-than-max codebooks (in addition to the O(1) structural checks run
+  // during `Load()`).
+  //
+  // Complexity: O(keys.size()) time (plus O(num_keys) for partial codebooks),
+  // O(1) extra space.
+  absl::Status Validate() const final;
   // Returns the number of weights in the given indexer data.
   static std::size_t GetNumWeights(const FeatureIndexerData& fi_data);
 
@@ -226,6 +244,8 @@ class FeatureIndexersArray {
  public:
   // Makes N feature indexers from the given size and generator function.
   // Does not own `FeatureIndexerData` which must outlive the `FeatureIndexer`s.
+  // Runs the same load-time checks as `FeatureIndexer::New()`; call
+  // `Validate()` on each element before using on untrusted inputs.
   //
   // NB: If `n == 0`, returns `nullptr`.
   static absl::StatusOr<std::unique_ptr<FeatureIndexersArray>> Make(

@@ -61,6 +61,7 @@ cc_library(
     deps = [
         ":feature",
         ":feature_indexer_cc_fbs",
+        "//subako_nlp/int_encoding:elias_fano_validation",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/numeric:bits",
@@ -91,6 +92,7 @@ cc_test(
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",

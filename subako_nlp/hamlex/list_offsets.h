@@ -19,9 +19,9 @@
 #include <cstdint>
 #include <utility>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "flatbuffers/flatbuffers.h"
 #include "flatbuffers/vector.h"
 #include "gloop/util/coding/elias_fano/coding.h"
 
@@ -44,10 +44,25 @@ class ListOffsets {
   };
 
   // `elias_fano_data` must outlive the result.
+  //
+  // Complexity: O(1) time and space; validates the Elias-Fano header and
+  // minimum encoded size without scanning bitvectors or index tables. Call
+  // `Validate()` for full linear validation of untrusted payloads.
   static absl::StatusOr<ListOffsets> From(absl::string_view elias_fano_data);
 
-  // `elias_fano_data` must not be null and must outlive the result.
+  // `elias_fano_data` must outlive the result. Returns InvalidArgumentError if
+  // `elias_fano_data` is null or has an invalid Elias-Fano header/size.
+  //
+  // Complexity: O(1) time and space. Call `Validate()` for full linear
+  // validation of untrusted payloads.
   static absl::StatusOr<ListOffsets> From(
+      const flatbuffers::Vector<uint8_t>* elias_fano_data);
+
+  // Thoroughly validates `elias_fano_data` via `elias_fano::Validate()`.
+  //
+  // Complexity: O(elias_fano_data.size()) time, O(1) extra space.
+  static absl::Status Validate(absl::string_view elias_fano_data);
+  static absl::Status Validate(
       const flatbuffers::Vector<uint8_t>* elias_fano_data);
 
   // Requires: The underlying data of the decoder must outlive this array.
@@ -62,6 +77,12 @@ class ListOffsets {
     const std::size_t begin = *it;
     return {begin, static_cast<std::size_t>(*(++it) - begin)};
   }
+
+  // Returns the number of stored offsets (element count + 1).
+  std::uint32_t size() const { return decoder_.size(); }
+
+  // Returns the maximum offset encoded in the Elias-Fano array.
+  std::uint64_t max_value() const { return decoder_.options().max_value(); }
 
  private:
   elias_fano::Decoder decoder_;

@@ -17,17 +17,23 @@
 #include <cstdint>
 #include <utility>
 
+#include "absl/status/status.h"
 #include "absl/status/status_macros.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "flatbuffers/vector.h"
 #include "gloop/util/coding/elias_fano/coding.h"
+#include "gloop/util/coding/elias_fano/options.h"
+#include "subako_nlp/int_encoding/elias_fano_validation.h"
 
 namespace subako_nlp::hamlex {
 
 absl::StatusOr<ListOffsets> ListOffsets::From(
     const flatbuffers::Vector<uint8_t>* elias_fano_data) {
+  if (elias_fano_data == nullptr) {
+    return absl::InvalidArgumentError("ListOffsets elias_fano_data is null");
+  }
   return From(
       absl::string_view(reinterpret_cast<const char*>(elias_fano_data->data()),
                         elias_fano_data->size()));
@@ -35,9 +41,38 @@ absl::StatusOr<ListOffsets> ListOffsets::From(
 
 absl::StatusOr<ListOffsets> ListOffsets::From(
     absl::string_view elias_fano_data) {
+  const absl::Span<const char> data_span = absl::MakeSpan(elias_fano_data);
   ABSL_ASSIGN_OR_RETURN(
-      auto decoder, elias_fano::Decoder::Make(absl::MakeSpan(elias_fano_data)));
+      const elias_fano::Options opts,
+      ValidateEliasFanoHeaderAndMinSize(data_span, "ListOffsets"));
+  if (opts.size() == 0) {
+    return absl::InvalidArgumentError(
+        "ListOffsets must contain at least one offset");
+  }
+  ABSL_ASSIGN_OR_RETURN(auto decoder, elias_fano::Decoder::Make(data_span));
   return ListOffsets(std::move(decoder));
+}
+
+absl::Status ListOffsets::Validate(
+    const flatbuffers::Vector<uint8_t>* elias_fano_data) {
+  if (elias_fano_data == nullptr) {
+    return absl::InvalidArgumentError("ListOffsets elias_fano_data is null");
+  }
+  return Validate(
+      absl::string_view(reinterpret_cast<const char*>(elias_fano_data->data()),
+                        elias_fano_data->size()));
+}
+
+absl::Status ListOffsets::Validate(absl::string_view elias_fano_data) {
+  const absl::Span<const char> data_span = absl::MakeSpan(elias_fano_data);
+  ABSL_ASSIGN_OR_RETURN(
+      const elias_fano::Options opts,
+      ValidateEliasFanoHeaderAndMinSize(data_span, "ListOffsets"));
+  if (opts.size() == 0) {
+    return absl::InvalidArgumentError(
+        "ListOffsets must contain at least one offset");
+  }
+  return elias_fano::Validate(data_span);
 }
 
 }  // namespace subako_nlp::hamlex

@@ -127,12 +127,15 @@ cc_library(
     srcs = ["list_offsets.cc"],
     hdrs = ["list_offsets.h"],
     deps = [
+        "//subako_nlp/int_encoding:elias_fano_validation",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
         "@flatbuffers//:runtime_cc",
         "@gloop//gloop/util/coding/elias_fano:coding",
+        "@gloop//gloop/util/coding/elias_fano:options",
     ],
 )
 
@@ -162,6 +165,7 @@ cc_library(
         ":sparse_int_to_int_map_cc_fbs",
         ":sparse_int_to_int_map_cc_fbs_transitive_deps",
         "//subako_nlp/hamlex/decoders:shrunk_array_element_decoder",
+        "//subako_nlp/int_encoding:elias_fano_validation",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
@@ -290,6 +294,20 @@ cc_test(
         "//subako_nlp/hamlex/testing:trie_data",
         "//subako_nlp/testing:subako_nlp_test_main",
         "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_test(
+    name = "list_offsets_test",
+    srcs = ["list_offsets_test.cc"],
+    deps = [
+        ":list_offsets",
+        "//subako_nlp/hamlex/builder:list_offsets_builder",
+        "//subako_nlp/testing:subako_nlp_test_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/strings:string_view",
+        "@flatbuffers//:runtime_cc",
     ],
 )
 
