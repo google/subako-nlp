@@ -14,6 +14,7 @@
 
 #include "subako_nlp/maxent/training/maxent_trainer.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -72,6 +73,27 @@ TEST(TrainMaxEntModelTest, Binary) {
   EXPECT_EQ(train_result.num_nonzero_weights(), 10);
   EXPECT_EQ(train_result.resubstitution_eval.correct, training_data.size());
   EXPECT_EQ(train_result.resubstitution_eval.wrong, 0);
+}
+
+TEST(TrainMaxEntModelTest, BinaryLossIncludesSecondClass) {
+  // With strong L1 regularization, all weights stay zero so every example is
+  // predicted with p = 0.5 and contributes -log(0.5) = log(2) to total_loss.
+  const std::vector<MaxEntExample> examples = {
+      {.label = "a"},
+      {.label = "b"},
+      {.label = "b"},
+  };
+  ABSL_ASSERT_OK_AND_ASSIGN(auto train_result,
+                            TrainMaxEntModel(
+                                MaxEntTrainingParams{
+                                    .learning_rate = 1.0f,
+                                    .l1_regularization_strength = 10.0f,
+                                    .fail_if_always_predicts_same_class = false,
+                                    .class_order = {"a", "b"},
+                                },
+                                examples));
+  EXPECT_EQ(train_result.num_nonzero_weights(), 0);
+  EXPECT_NEAR(train_result.total_loss, 3.0f * std::log(2.0f), 1e-5f);
 }
 
 TEST(TrainMaxEntModelTest, MultiClass) {

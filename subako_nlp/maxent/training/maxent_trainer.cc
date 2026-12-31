@@ -102,9 +102,9 @@ float cross_entropy_loss(std::size_t y_index, absl::Span<const float> p) {
 }
 
 // Binary case, the second probability is 1 - p.
-float cross_entropy_loss(float y, float p) {
+float cross_entropy_loss(std::size_t y_index, float p) {
   constexpr float kEps = 1e-6f;
-  return -std::logf(y == 0 ? std::fmax(p, kEps) : std::fmax(1 - p, 1 - kEps));
+  return -std::logf(std::fmax(y_index == 0 ? p : 1.0f - p, kEps));
 }
 
 // y_index - index of the oracle class
